@@ -16,7 +16,7 @@ Built by Mohamed Bucheeri, Communications and Networks Engineering, Bahrain Poly
 
 For each design it shows:
 
-- **Pass or miss** against your target return loss and isolation, and the weakest point in the band.
+- **Summary first:** pass or miss against your target, the key numbers, and anything that needs attention. Details sit in tabs: Parts, Performance, Tolerance, How it was calculated, Limits and sources.
 - **Schematic and parts list** (or track widths and lengths), with formula values, optimised values and the standard E-series values to buy.
 - **S-parameter curves** across the band, with the textbook-formula design as a dashed overlay.
 - **Tolerance check:** 200 simulated builds with parts picked at random inside their tolerances.

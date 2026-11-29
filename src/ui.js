@@ -14,10 +14,10 @@
   const band = c => `${num(c.f1 / funitOf(c.f2), 4)}–${fmtF(c.f2, 4)}`;
   const funitOf = f => f >= 1e9 ? 1e9 : f >= 1e6 ? 1e6 : 1e3;
   const ICON = {
-    ok: '<svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><circle cx="13" cy="13" r="12" fill="var(--good)"/><path d="M7.5 13.5l3.6 3.6 7.4-8" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-    bad: '<svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect x="1" y="1" width="24" height="24" rx="3" fill="var(--crit)"/><path d="M8 8l10 10M18 8L8 18" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/></svg>',
-    busy: '<svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><circle cx="13" cy="13" r="11" fill="none" stroke="var(--ink-3)" stroke-width="2"/><path d="M13 7v6.5l4 2.5" fill="none" stroke="var(--ink-3)" stroke-width="2" stroke-linecap="round"/></svg>',
-    crit: '<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2l8.5 15h-17z" fill="var(--crit)"/><path d="M10 7.5v4.5M10 14.4v.2" stroke="#fff" stroke-width="1.9" stroke-linecap="round"/></svg>',
+    ok: '<svg width="22" height="22" viewBox="0 0 26 26" aria-hidden="true"><circle cx="13" cy="13" r="12" fill="var(--good)"/><path d="M7.5 13.5l3.6 3.6 7.4-8" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    bad: '<svg width="22" height="22" viewBox="0 0 26 26" aria-hidden="true"><rect x="1" y="1" width="24" height="24" rx="5" fill="var(--bad)"/><path d="M8 8l10 10M18 8L8 18" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/></svg>',
+    busy: '<svg width="22" height="22" viewBox="0 0 26 26" aria-hidden="true"><circle cx="13" cy="13" r="11" fill="none" stroke="var(--ink-3)" stroke-width="2"/><path d="M13 7v6.5l4 2.5" fill="none" stroke="var(--ink-3)" stroke-width="2" stroke-linecap="round"/></svg>',
+    crit: '<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2l8.5 15h-17z" fill="var(--bad)"/><path d="M10 7.5v4.5M10 14.4v.2" stroke="#fff" stroke-width="1.9" stroke-linecap="round"/></svg>',
     warn: '<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2l8.5 15h-17z" fill="var(--warn)"/><path d="M10 7.5v4.5M10 14.4v.2" stroke="#1a1a1a" stroke-width="1.9" stroke-linecap="round"/></svg>',
     tip: '<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8.5" fill="none" stroke="var(--accent)" stroke-width="1.8"/><path d="M10 9v5M10 6v.2" stroke="var(--accent)" stroke-width="1.9" stroke-linecap="round"/></svg>'
   };
@@ -81,7 +81,7 @@
   }
 
   /* ---------- compute ---------- */
-  let run = 0, st = null, overlay = false;
+  let run = 0, st = null, overlay = false, tab = 'design', showAll = false;
   function compute() {
     run++; const my = run, cfg = readCfg(), bad = problem(cfg);
     if (bad) { st = null; sheet.innerHTML = `<div class="err"><b>Can't calculate yet.</b> ${bad}</div>`; return; }
@@ -289,7 +289,7 @@
     hit.addEventListener('pointermove', move); hit.addEventListener('pointerdown', move);
     hit.addEventListener('pointerleave', () => { hov.style.display = 'none'; tip.style.display = 'none'; });
   }
-  let rz; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => charts.forEach(drawChart), 120); });
+  let rz; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (tab === 'perf') charts.forEach(drawChart); }, 120); });
 
   /* ---------- text blocks ---------- */
   const TECH = { lumped: 'Lumped L-C', ms: 'Microstrip', sl: 'Stripline' };
@@ -384,10 +384,12 @@
   function partsTable() {
     const { d, cfg } = st, hasOpt = !!st.opt;
     if (d.lumped) {
-      const moved = d.params.some((p, i) => Math.abs(Math.log(st.use[i] / (st.opt || st.formula)[i])) > 0.12);
-      const note = `<p class="sub" style="margin:10px 0 0"><b>Why “Use this” can differ from the other columns:</b> the formula values are exact only at the centre frequency. ${st.opt ? 'The optimiser re-tuned every value together for your whole band. ' : ''}Then each value was rounded to a standard value you can buy, and neighbouring standard values were tried one part at a time and kept when they made the worst point in your band better${st.refChanged ? ` (${st.refChanged} swap${st.refChanged > 1 ? 's' : ''} helped here)` : ''}.${moved ? ' Some parts moved by more than one standard step, which is expected when the band is wide.' : ''} Build with the highlighted column.</p>`;
-      return `<div class="scroll"><table><thead><tr><th>Ref</th><th>Part</th><th class="n">Qty</th><th class="n">Formula</th>${hasOpt ? '<th class="n">Optimised</th>' : ''}<th class="n use">Use this</th></tr></thead><tbody>${d.params.map((p, i) =>
-        `<tr><td class="ref">${p.des}</td><td>${p.role}</td><td class="n">${p.count}</td><td class="n dim">${fmtV(p.kind, st.formula[i])}</td>${hasOpt ? `<td class="n dim">${fmtV(p.kind, st.opt[i])}</td>` : ''}<td class="n use">${fmtV(p.kind, st.use[i])}</td></tr>`).join('')}</tbody></table></div>${note}`;
+      const extra = showAll ? `<th class="n">Formula</th>${hasOpt ? '<th class="n">Optimised</th>' : ''}` : '';
+      const note = showAll
+        ? `<p class="note">The formula values are exact only at the centre frequency. ${st.opt ? 'The optimiser re-tuned every value together for your whole band. ' : ''}Each value was then rounded to a standard ${cfg.parts.lcSeries} or ${cfg.parts.rSeries} value, and neighbouring standard values were tried one part at a time and kept when they improved the worst point in your band${st.refChanged ? ` (${st.refChanged} swap${st.refChanged > 1 ? 's' : ''} helped)` : ''}. Build with the Value column.</p>`
+        : `<p class="note">Standard ${cfg.parts.lcSeries} / ${cfg.parts.rSeries} values, checked across your whole band. They can differ from the textbook formula values; tick “Compare with formula values” to see both.</p>`;
+      return `<div class="scroll"><table><thead><tr><th>Ref</th><th>Part</th><th class="n">Qty</th>${extra}<th class="n use">Value</th></tr></thead><tbody>${d.params.map((p, i) =>
+        `<tr><td class="ref">${p.des}</td><td>${p.role}</td><td class="n">${p.count}</td>${showAll ? `<td class="n dim">${fmtV(p.kind, st.formula[i])}</td>${hasOpt ? `<td class="n dim">${fmtV(p.kind, st.opt[i])}</td>` : ''}` : ''}<td class="n use">${fmtV(p.kind, st.use[i])}</td></tr>`).join('')}</tbody></table></div>${note}`;
     }
     const ph = st.phys, lines = d.params.map((p, i) => [p, i]).filter(([p]) => p.kind === 'Z'), res = d.params.map((p, i) => [p, i]).filter(([p]) => p.kind === 'R');
     let h = `<div class="scroll"><table><thead><tr><th>Ref</th><th>Line</th><th class="n">Qty</th><th class="n">Impedance</th><th class="n use">Width</th><th class="n use">Length</th><th class="n">Loss</th></tr></thead><tbody>${lines.map(([p, i]) => {
@@ -395,9 +397,9 @@
       return `<tr><td class="ref">${p.des}</td><td>${p.role}</td><td class="n">${p.count}</td><td class="n">${num(ph[i].Z, 4)} Ω</td><td class="n use">${ph[i].W.toFixed(3)} mm</td><td class="n use">${p.theta === 540 ? fmtLen(6 * q) + ' around' : fmtLen(q)}</td><td class="n dim">${num(ph[i].lossDbPerM * ph[i].lamG / 4, 2)} dB per λ/4</td></tr>`;
     }).join('')}</tbody></table></div>`;
     { const air = RF.C0 / d.f0 / 4 * 1000;
-      h += `<p class="sub" style="margin:10px 0 0"><b>These lengths are on your board${cfg.tech === 'ms' ? ' (microstrip, with ε(eff) of each line)' : ' (inside the dielectric)'}.</b> To check the design with ideal lines in a simulator, such as TLIN in Qucs-S or an ideal line in ADS, do not use these lengths: enter an electrical length of 90° (270° for a 3λ/4 arm), or a physical length of ${fmtLen(air)} in air. Use the widths and lengths above only with a microstrip or stripline component and your substrate.</p>`; }
-    if (d.circuit === 'ratrace') { const q = ph[lines[0][1]].lamG / 4 * 1000; h += `<p class="sub" style="margin:10px 0 0">Ring measured along the middle of the track: λ/4 arms of ${fmtLen(q)}, the 3λ/4 arm ${fmtLen(3 * q)}, mean radius ${fmtLen(6 * q / (2 * Math.PI))}.</p>`; }
-    if (res.length) h += `<div class="scroll" style="margin-top:14px"><table><thead><tr><th>Ref</th><th>Part</th><th class="n">Qty</th><th class="n">Ideal</th><th class="n use">Use this</th></tr></thead><tbody>${res.map(([p, i]) => `<tr><td class="ref">${p.des}</td><td>${p.role}</td><td class="n">${p.count}</td><td class="n dim">${fmtV('R', st.formula[i])}</td><td class="n use">${fmtV('R', st.use[i])}</td></tr>`).join('')}</tbody></table></div>`;
+      h += `<p class="note"><b>These lengths are on your board${cfg.tech === 'ms' ? ' (microstrip, with ε(eff) of each line)' : ' (inside the dielectric)'}.</b> To check the design with ideal lines in a simulator, such as TLIN in Qucs-S or an ideal line in ADS, do not use these lengths: enter an electrical length of 90° (270° for a 3λ/4 arm), or a physical length of ${fmtLen(air)} in air. Use the widths and lengths above only with a microstrip or stripline component and your substrate.</p>`; }
+    if (d.circuit === 'ratrace') { const q = ph[lines[0][1]].lamG / 4 * 1000; h += `<p class="note">Ring measured along the middle of the track: λ/4 arms of ${fmtLen(q)}, the 3λ/4 arm ${fmtLen(3 * q)}, mean radius ${fmtLen(6 * q / (2 * Math.PI))}.</p>`; }
+    if (res.length) h += `<div class="scroll" style="margin-top:14px"><table><thead><tr><th>Ref</th><th>Part</th><th class="n">Qty</th><th class="n">Ideal</th><th class="n use">Value</th></tr></thead><tbody>${res.map(([p, i]) => `<tr><td class="ref">${p.des}</td><td>${p.role}</td><td class="n">${p.count}</td><td class="n dim">${fmtV('R', st.formula[i])}</td><td class="n use">${fmtV('R', st.use[i])}</td></tr>`).join('')}</tbody></table></div>`;
     return h;
   }
   function perfTable() {
@@ -412,91 +414,124 @@
       rows.push(['Amplitude imbalance, worst', s => s.imb.toFixed(2) + ' dB', s => s.imb <= spec.imb + 0.01, `≤ ${spec.imb} dB`]);
       rows.push([`Phase error from ${d.circuit === 'branchline' ? '90°' : '0°'}, worst`, s => s.phErr.toFixed(1) + '°', s => s.phErr <= spec.ph + 0.05, `≤ ${spec.ph}°`]);
     }
-    return `<div class="scroll"><table><thead><tr><th>Across ${band(st.cfg)}</th>${cols.map(c => `<th class="n${c[3] ? ' use' : ''}">${c[0]}<br><span style="font-weight:500;letter-spacing:.04em;text-transform:none">${c[1]}</span></th>`).join('')}<th class="n">Target</th></tr></thead><tbody>${rows.map(r =>
-      `<tr><td>${r[0]}</td>${cols.map(c => `<td class="n${c[3] ? ' use' : ''}">${r[1](c[2])}${r[2] ? ` <span class="pill ${r[2](c[2]) ? 'ok' : 'bad'}"><i></i>${r[2](c[2]) ? 'ok' : 'miss'}</span>` : ''}</td>`).join('')}<td class="n dim">${r[3]}</td></tr>`).join('')}</tbody></table></div>`;
+    return `<div class="scroll"><table><thead><tr><th>Across ${band(st.cfg)}</th>${cols.map(c => `<th class="n${c[3] ? ' use' : ''}">${c[0]}<br><span style="font-weight:400">${c[1]}</span></th>`).join('')}<th class="n">Target</th></tr></thead><tbody>${rows.map(r =>
+      `<tr><td>${r[0]}</td>${cols.map(c => `<td class="n${c[3] ? ' use' : ''}">${r[1](c[2])}${r[2] ? `<span class="mark ${r[2](c[2]) ? 'ok' : 'bad'}">${r[2](c[2]) ? '✓' : '✗'}</span>` : ''}</td>`).join('')}<td class="n dim">${r[3]}</td></tr>`).join('')}</tbody></table></div>`;
   }
   function render() {
     const { d, cfg, spec, sum } = st, wilk = d.circuit === 'wilkinson', nParts = d.params.reduce((a, p) => a + (p.kind === 'Z' ? 0 : p.count), 0);
-    const stamp = st.busy
-      ? `<div class="stamp busy">${ICON.busy}<div><b>Optimising</b><small>Trying thousands of value sets across your band</small><div class="bar"><i></i></div></div></div>`
+    const status = st.busy
+      ? `<div class="status busy">${ICON.busy}<div><b>Optimising…</b><small>Trying value sets across your band</small><div class="bar"><i></i></div></div></div>`
       : sum.use.pass
-        ? `<div class="stamp ok">${ICON.ok}<div><b>Meets ${spec.rl} dB target</b><small>across ${band(cfg)}, with ${d.lumped ? 'standard values and part losses' : 'board losses'}</small></div></div>`
-        : `<div class="stamp bad">${ICON.bad}<div><b>Misses target by ${sum.use.viol.toFixed(1)} dB</b><small>weakest point: ${st.worst.what} ${st.worst.value} at ${fmtF(st.worst.f)}</small></div></div>`;
-    const nts = notices();
-    const names = wilk ? ['Input match (S11)', 'Isolation between outputs (S32)', 'To each output (S21)', 'Output match (S22)'] : ['Input match (S11)', 'Isolation (S41)', 'Through output (S21)', 'Coupled output (S31)'];
-    const keys = wilk ? ['s11', 'iso', 'thru', 's22'] : ['s11', 'iso', 'thru', 'coup'];
+        ? `<div class="status ok">${ICON.ok}<div><b>Meets your ${spec.rl} dB target</b><small>across the whole band, with ${d.lumped ? 'standard values and part losses' : 'board losses'}</small></div></div>`
+        : `<div class="status bad">${ICON.bad}<div><b>Misses target by ${sum.use.viol.toFixed(1)} dB</b><small>${st.worst.what} is ${st.worst.value} at ${fmtF(st.worst.f)}</small></div></div>`;
+    const nts = notices(), alerts = nts.filter(n => n.lvl !== 'tip'), tips = nts.filter(n => n.lvl === 'tip');
+    const mc = st.mc, tol = cfg.tol, u = sum.use;
+    const ok = (good, txt) => `<span class="${good ? 'ok-t' : 'bad-t'}">${good ? '✓' : '✗'}</span>${txt}`;
+    const tiles = [
+      ['Input match, worst', dBs(u.s11), 'dB', ok(u.s11 <= -spec.rl + 0.05, `target ≤ −${spec.rl}`)],
+      wilk ? ['Output match, worst', dBs(u.s22), 'dB', ok(u.s22 <= -spec.rl + 0.05, `target ≤ −${spec.rl}`)] : null,
+      ['Isolation, worst', dBs(u.iso), 'dB', ok(u.iso <= -spec.rl + 0.05, `target ≤ −${spec.rl}`)],
+      ['Loss to each output', `${u.ilMin.toFixed(2)}–${u.ilMax.toFixed(2)}`, 'dB', '3.01 dB is a perfect split'],
+      wilk ? null : ['Balance, worst', u.imb.toFixed(2), `dB · ${u.phErr.toFixed(1)}°`, ok(u.imb <= spec.imb + 0.01 && u.phErr <= spec.ph + 0.05, `target ≤ ${spec.imb} dB, ${spec.ph}°`)],
+      ['Builds that pass', Math.round(100 * mc.yield), '%', `of ${mc.runs} with part tolerances`]
+    ].filter(Boolean);
+    const names = wilk ? ['Input match (S11)', 'Output match (S22)', 'Isolation between outputs (S32)'] : ['Input match (S11)', 'Isolation (S41)'];
+    const keys = wilk ? ['s11', 's22', 'iso'] : ['s11', 'iso'];
+    const splitNames = wilk ? ['To each output (S21)'] : ['Through (S21)', 'Coupled (S31)'], splitKeys = wilk ? ['thru'] : ['thru', 'coup'];
     const ghostName = d.lumped ? 'textbook-formula values' : 'ideal lossless lines';
-    const mc = st.mc, tol = cfg.tol;
     const tolText = d.lumped ? `inductors ±${num(tol.L * 100)}%, capacitors ±${num(tol.C * 100)}%, resistors ±${num(tol.R * 100)}%` : `εr ±${tol.er}, track width ±${num(tol.w * 100)}%${wilk ? `, resistors ±${num(tol.R * 100)}%` : ''}`;
+    const TABS = [['design', d.lumped ? 'Parts' : 'Dimensions'], ['perf', 'Performance'], ['tol', 'Tolerance'], ['how', 'How it was calculated'], ['src', 'Limits and sources']];
+    const meta = [`${band(cfg)} (${num(cfg.f2 / cfg.f1)}:1)`, `centre ${fmtF(d.f0, 4)}`, `Z₀ ${num(cfg.z0)} Ω`, d.lumped ? `${nParts} parts` : cfg.tech === 'ms' ? `microstrip, εr ${cfg.sub.er}, h ${cfg.sub.h} mm` : `stripline, εr ${cfg.sub.er}, b ${cfg.sub.b} mm`];
     sheet.innerHTML = `
-<header class="titleblock">
-  <div>
-    <div class="kind">${TECH[cfg.tech]} design sheet</div>
-    <h1>${title()}</h1>
-    <div class="meta"><span>${band(cfg)} (${num(cfg.f2 / cfg.f1)}:1)</span><span>centre ${fmtF(d.f0, 4)}</span><span>Z₀ ${num(cfg.z0)} Ω</span><span>${d.lumped ? nParts + ' parts' : cfg.tech === 'ms' ? `εr ${cfg.sub.er}, h ${cfg.sub.h} mm` : `εr ${cfg.sub.er}, b ${cfg.sub.b} mm`}</span></div>
+<section class="card">
+  <div class="head">
+    <div><h1>${title()}</h1><div class="meta">${meta.map(m => `<span>${m}</span>`).join('')}</div></div>
+    ${status}
   </div>
-  ${stamp}
-</header>
-<p class="lead">Across your band this design gives an input match of ${dBs(sum.use.s11)} dB or better, isolation of ${dBs(sum.use.iso)} dB or better, and ${sum.use.ilMin.toFixed(2)}–${sum.use.ilMax.toFixed(2)} dB to each output. A perfect split is 3.01 dB.</p>
-${nts.length ? `<section class="sec"><h2>Read this first</h2><ul class="notes">${nts.map(n => `<li class="${n.lvl}">${ICON[n.lvl]}<div>${n.html}</div></li>`).join('')}</ul></section>` : ''}
-<section class="sec">
-  <h2>Schematic and ${d.lumped ? 'parts' : 'dimensions'} <span class="tools"><button type="button" class="btn" id="copy">Copy list</button></span></h2>
-  <div class="two-col"><div class="schem scroll">${schematic()}</div><div>${partsTable()}</div></div>
+  <div class="tiles">${tiles.map(t => `<div class="tile"><span class="k">${t[0]}</span><span class="v">${t[1]}<small>${t[2]}</small></span><span class="t">${t[3]}</span></div>`).join('')}</div>
+  ${alerts.length ? `<ul class="alerts">${alerts.map(n => `<li class="${n.lvl}">${ICON[n.lvl]}<div>${n.html}</div></li>`).join('')}</ul>` : ''}
 </section>
-<section class="sec">
-  <h2>Performance</h2>
-  <p class="sub">Simulated response of the design in the highlighted column. The shaded strip is your band. Lower is better for the match and isolation curves.</p>
-  <div class="legend">${names.map((n, i) => `<span><i class="c${i + 1}"></i>${n}</span>`).join('')}</div>
-  <div class="chart" id="ch-main"></div>
-  <div class="chart-opts"><label class="check"><input type="checkbox" id="ovl" ${overlay ? 'checked' : ''}><span>Also draw the ${ghostName} (dashed)</span></label></div>
-  <p class="sub" style="margin:14px 0 6px">The split, zoomed in. ${wilk ? 'Both outputs follow the same curve.' : 'The two curves should sit on top of each other near 3 dB.'}</p>
-  <div class="chart" id="ch-zoom"></div>
-  <div style="margin-top:16px">${perfTable()}</div>
-</section>
-<section class="sec">
-  <h2>If you build 200 of them</h2>
-  <div class="yield"><div class="big">${Math.round(100 * mc.yield)}<small>%</small></div>
-  <div><p><b>${Math.round(mc.yield * mc.runs)} of ${mc.runs} simulated builds meet the ${spec.rl} dB target</b> when every part is picked at random inside its tolerance (${tolText}).</p>
-  <p class="sub" style="margin:6px 0 0">19 builds in 20 are at least this good: input match ${dBs(mc.p95.s11)} dB, isolation ${dBs(mc.p95.iso)} dB, loss to an output ${mc.p95.ilMax.toFixed(2)} dB, output imbalance ${mc.p95.imb.toFixed(2)} dB${wilk ? '' : `, phase error ${mc.p95.phErr.toFixed(1)}°`}. Change the tolerances under “Parts and tolerances”.</p></div></div>
-</section>
-<section class="sec">
-  <h2>How each number was found</h2>
-  <ol class="steps">${steps()}</ol>
-</section>
-<section class="sec">
-  <h2>Limits and sources</h2>
-  <div class="cols fine">
-    <div><h3>Not modelled</h3><ul>
-      <li>Pad, via and track parasitics, and the connector launch.</li>
-      <li>Inductor and capacitor self-resonance. Q is treated as constant with frequency.</li>
-      <li>Microstrip T-junctions, bends and coupling between neighbouring lines.</li>
-      <li>Stripline uses one centred track between two grounds.</li>
-    </ul><p style="margin-top:8px">Treat the result as a strong first design. Check it in Qucs-S or an EM simulator before you order boards.</p></div>
-    <div><h3>Checked against</h3><ul>
-      <li>Cohn’s two-section table: 1.2197 and 1.6398 × Z₀, resistors 1.9602 and 4.8204 × Z₀.</li>
-      <li>Pozar’s 50 Ω microstrip example (εr 2.2, h 1.27 mm): 3.91 mm.</li>
-      <li>Pozar’s 50 Ω stripline example (εr 2.2, b 3.2 mm): 2.66 mm.</li>
-      <li>Steer’s 400 MHz lumped Wilkinson: 28.13 nH, 5.627 pF, 100 Ω.</li>
-    </ul></div>
-    <div><h3>Sources</h3><ul>
-      <li>S. B. Cohn, “A Class of Broadband Three-Port TEM-Mode Hybrids”, IEEE Trans. MTT, 1968.</li>
-      <li>D. M. Pozar, <i>Microwave Engineering</i>, 4th ed.</li>
-      <li>Hammerstad and Jensen (1980) and Kirschning and Jansen (1982), as given in the <a href="https://qucs.sourceforge.net/tech/node75.html">Qucs technical papers</a>.</li>
-      <li>M. Steer, <a href="https://eng.libretexts.org/Bookshelves/Electrical_Engineering/Electronics/Fundamentals_of_Microwave_and_RF_Design_(Steer)/09:_Passive_Components/9.10:_Wilkinson_Combiner_and_Divider">Wilkinson combiner and divider</a>.</li>
-      <li><a href="https://www.microwaves101.com/encyclopedias/multistage-wilkinsons">Microwaves101, multistage Wilkinsons</a>.</li>
-    </ul></div>
+<section class="card">
+  <div class="tabs" role="tablist">${TABS.map(([k, n]) => `<button type="button" role="tab" id="tab-${k}" aria-controls="pane-${k}" aria-selected="${tab === k}">${n}</button>`).join('')}</div>
+
+  <div class="panel-body" id="pane-design" role="tabpanel" ${tab === 'design' ? '' : 'hidden'}>
+    <div class="blk"><h3><span class="grow">Schematic</span><button type="button" class="btn" id="copy">Copy ${d.lumped ? 'parts' : 'dimensions'} list</button></h3>
+      <div class="schem scroll">${schematic()}</div></div>
+    <div class="blk"><h3><span class="grow">${d.lumped ? 'Parts to buy' : 'Track sizes'}</span>${d.lumped ? `<label class="check"><input type="checkbox" id="showall" ${showAll ? 'checked' : ''}><span>Compare with formula values</span></label>` : ''}</h3>${partsTable()}</div>
+    ${tips.length ? `<div class="blk"><h3>Good to know</h3><ul class="goodtoknow">${tips.map(n => `<li>${n.html}</li>`).join('')}</ul></div>` : ''}
+  </div>
+
+  <div class="panel-body" id="pane-perf" role="tabpanel" ${tab === 'perf' ? '' : 'hidden'}>
+    <div class="blk"><h3>Match and isolation</h3><p class="sub">Lower is better. Every curve should stay under the dashed target line inside the shaded band.</p>
+      <div class="legend">${names.map((n, i) => `<span><i class="c${i + 1}"></i>${n}</span>`).join('')}</div>
+      <div class="chart" id="ch-main"></div></div>
+    <div class="blk"><h3>Power split</h3><p class="sub">${wilk ? 'Power reaching each output. Both outputs follow the same curve; 3.01 dB is a perfect split.' : 'The two outputs should sit on top of each other near 3 dB.'}</p>
+      <div class="legend">${splitNames.map((n, i) => `<span><i class="c${i + 1}"></i>${n}</span>`).join('')}</div>
+      <div class="chart" id="ch-zoom"></div>
+      <label class="check" style="margin-top:8px"><input type="checkbox" id="ovl" ${overlay ? 'checked' : ''}><span>Also show the ${ghostName} as dashed lines</span></label></div>
+    <div class="blk"><h3>Worst values across ${band(cfg)}</h3>${perfTable()}</div>
+  </div>
+
+  <div class="panel-body" id="pane-tol" role="tabpanel" ${tab === 'tol' ? '' : 'hidden'}>
+    <div class="blk"><div class="yield"><div class="big">${Math.round(100 * mc.yield)}<small>%</small></div>
+      <div><p><b>${Math.round(mc.yield * mc.runs)} of ${mc.runs} simulated builds meet your ${spec.rl} dB target</b> when every part is picked at random inside its tolerance (${tolText}).</p></div></div></div>
+    <div class="blk"><h3>19 builds in 20 are at least this good</h3>
+      <div class="scroll"><table><tbody>
+        <tr><td>Input match</td><td class="n">${dBs(mc.p95.s11)} dB</td></tr>
+        <tr><td>Isolation</td><td class="n">${dBs(mc.p95.iso)} dB</td></tr>
+        <tr><td>Loss to an output</td><td class="n">${mc.p95.ilMax.toFixed(2)} dB</td></tr>
+        <tr><td>Output imbalance</td><td class="n">${mc.p95.imb.toFixed(2)} dB</td></tr>
+        ${wilk ? '' : `<tr><td>Phase error</td><td class="n">${mc.p95.phErr.toFixed(1)}°</td></tr>`}
+      </tbody></table></div>
+      <p class="note">Change the tolerances under “Parts and tolerances” in the inputs.</p></div>
+  </div>
+
+  <div class="panel-body" id="pane-how" role="tabpanel" ${tab === 'how' ? '' : 'hidden'}>
+    <ol class="steps">${steps()}</ol>
+  </div>
+
+  <div class="panel-body" id="pane-src" role="tabpanel" ${tab === 'src' ? '' : 'hidden'}>
+    <div class="cols fine">
+      <div><h3>Not modelled</h3><ul>
+        <li>Pad, via and track parasitics, and the connector launch.</li>
+        <li>Inductor and capacitor self-resonance. Q is treated as constant with frequency.</li>
+        <li>Microstrip T-junctions, bends and coupling between neighbouring lines.</li>
+        <li>Stripline uses one centred track between two grounds.</li>
+      </ul><p style="margin-top:8px">Treat the result as a strong first design. Check it in Qucs-S or an EM simulator before you order boards.</p></div>
+      <div><h3>Checked against</h3><ul>
+        <li>Cohn’s two-section table: 1.2197 and 1.6398 × Z₀, resistors 1.9602 and 4.8204 × Z₀.</li>
+        <li>Pozar’s 50 Ω microstrip example (εr 2.2, h 1.27 mm): 3.91 mm.</li>
+        <li>Pozar’s 50 Ω stripline example (εr 2.2, b 3.2 mm): 2.66 mm.</li>
+        <li>Steer’s 400 MHz lumped Wilkinson: 28.13 nH, 5.627 pF, 100 Ω.</li>
+        <li>The three-branch coupler closed form at f₀.</li>
+      </ul></div>
+      <div><h3>Sources</h3><ul>
+        <li>S. B. Cohn, “A Class of Broadband Three-Port TEM-Mode Hybrids”, IEEE Trans. MTT, 1968.</li>
+        <li>D. M. Pozar, <i>Microwave Engineering</i>, 4th ed.</li>
+        <li>Hammerstad and Jensen (1980) and Kirschning and Jansen (1982), as given in the <a href="https://qucs.sourceforge.net/tech/node75.html">Qucs technical papers</a>.</li>
+        <li>M. Steer, <a href="https://eng.libretexts.org/Bookshelves/Electrical_Engineering/Electronics/Fundamentals_of_Microwave_and_RF_Design_(Steer)/09:_Passive_Components/9.10:_Wilkinson_Combiner_and_Divider">Wilkinson combiner and divider</a>.</li>
+        <li><a href="https://www.microwaves101.com/encyclopedias/multistage-wilkinsons">Microwaves101, multistage Wilkinsons</a>.</li>
+      </ul></div>
+    </div>
   </div>
 </section>`;
     // charts
     const sw = st.sw, mk = (src, ghost) => keys.map((k, i) => ({ cls: 'c' + (i + 1), name: names[i].replace(/ \(.*/, ''), data: src[k], ghost }));
-    const zoomKeys = wilk ? [2] : [2, 3], zs = (src, ghost) => zoomKeys.map(i => ({ cls: 'c' + (i + 1), name: names[i].replace(/ \(.*/, ''), data: src[keys[i]], ghost }));
-    let lo = -3.5; zoomKeys.forEach(i => sw.use[keys[i]].forEach((v, j) => { if (st.freqs[j] >= cfg.f1 && st.freqs[j] <= cfg.f2) lo = Math.min(lo, v); }));
+    const zs = (src, ghost) => splitKeys.map((k, i) => ({ cls: 'c' + (i + 1), name: splitNames[i].replace(/ \(.*/, ''), data: src[k], ghost }));
+    let lo = -3.5; splitKeys.forEach(k => sw.use[k].forEach((v, j) => { if (st.freqs[j] >= cfg.f1 && st.freqs[j] <= cfg.f2) lo = Math.min(lo, v); }));
     const zy0 = Math.max(-12, Math.floor(lo - 0.6)), zstep = (-2 - zy0) > 5 ? 2 : 1;
     charts.length = 0;
-    charts.push({ id: 'ch-main', h: 320, freqs: st.freqs, band: [cfg.f1, cfg.f2], y0: -40, y1: 0, step: 10, spec: -spec.rl, dec: 1, title: 'Match, isolation and split against frequency, in dB', series: (overlay ? mk(sw.formula, 1) : []).concat(mk(sw.use)) });
-    charts.push({ id: 'ch-zoom', h: 190, freqs: st.freqs, band: [cfg.f1, cfg.f2], y0: zy0, y1: -2, step: zstep, spec: null, dec: 2, title: 'Power to each output against frequency, zoomed, in dB', series: (overlay ? zs(sw.formula, 1) : []).concat(zs(sw.use)) });
-    charts.forEach(drawChart);
+    charts.push({ id: 'ch-main', h: 300, freqs: st.freqs, band: [cfg.f1, cfg.f2], y0: -40, y1: 0, step: 10, spec: -spec.rl, dec: 1, title: 'Match and isolation against frequency, in dB', series: (overlay ? mk(sw.formula, 1) : []).concat(mk(sw.use)) });
+    charts.push({ id: 'ch-zoom', h: 200, freqs: st.freqs, band: [cfg.f1, cfg.f2], y0: zy0, y1: -2, step: zstep, spec: null, dec: 2, title: 'Power to each output against frequency, in dB', series: (overlay ? zs(sw.formula, 1) : []).concat(zs(sw.use)) });
+    if (tab === 'perf')     charts.forEach(drawChart);
     $('ovl').addEventListener('change', e => { overlay = e.target.checked; render(); });
+    const sa = $('showall'); if (sa) sa.addEventListener('change', e => { showAll = e.target.checked; render(); });
+    sheet.querySelectorAll('.tabs button').forEach(bt => bt.addEventListener('click', () => {
+      tab = bt.id.slice(4);
+      sheet.querySelectorAll('.tabs button').forEach(x => x.setAttribute('aria-selected', x === bt));
+      sheet.querySelectorAll('[role=tabpanel]').forEach(p => { p.hidden = p.id !== 'pane-' + tab; });
+      if (tab === 'perf') charts.forEach(drawChart);
+    }));
     $('copy').addEventListener('click', e => {
       const txt = `${title()} — ${TECH[cfg.tech]}, ${band(cfg)}, Z0 ${num(cfg.z0)} ohm\n` + d.params.map((p, i) => p.kind === 'Z'
         ? `${p.des}  x${p.count}  ${num(st.phys[i].Z, 4)} ohm  W ${st.phys[i].W.toFixed(3)} mm  quarter-wave ${fmtLen(st.phys[i].lamG / 4 * 1000)}  (${p.role})`

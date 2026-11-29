@@ -6,198 +6,211 @@
 <title>RF Coupler Designer</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
-/* Layout idea: an order form on the left, and on the right a component datasheet
-   generated for the student's own part: title block, spec table, schematic, parts list, curves. */
+/* Layout idea: a quiet two-column tool. Inputs on the left as numbered steps; on the right one
+   status line, four key numbers, then tabs so only one kind of detail is on screen at a time.
+   One accent colour; green and red only for pass and fail. */
 :root {
-  --paper: #eef1ea; --surface: #fbfcf9; --sunk: #f3f5ef;
-  --ink: #131a16; --ink-2: #4a554f; --ink-3: #727d77; --rule: #d2d8cf;
-  --accent: #0d5f47; --accent-ink: #ffffff; --accent-soft: #dcece4;
-  --good: #0ca30c; --warn: #fab219; --serious: #ec835a; --crit: #d03b3b;
-  --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --s4: #eda100;
-  --f-display: "Barlow Condensed", "Arial Narrow", "Helvetica Neue", Arial, sans-serif;
+  --bg: #f5f6f7; --surface: #ffffff; --sunk: #f1f3f4; --ink: #16191d; --ink-2: #4a525b; --ink-3: #6e7680;
+  --rule: #e2e5e8; --rule-2: #cfd4d9; --accent: #0b6e57; --accent-soft: #e5f1ed; --accent-ink: #ffffff;
+  --good: #18803a; --good-soft: #e6f4ea; --bad: #c0392b; --bad-soft: #fbeae8; --warn: #a86a00; --warn-soft: #fbf1df;
+  --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a;
   --f-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
   --f-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --paper: #0e1210; --surface: #171c19; --sunk: #121614;
-    --ink: #e7ebe7; --ink-2: #aeb8b2; --ink-3: #828d87; --rule: #2c3530;
-    --accent: #5fd0a5; --accent-ink: #05241a; --accent-soft: #17352b;
-    --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500;
+    --bg: #111315; --surface: #181b1e; --sunk: #1e2226; --ink: #e9ebee; --ink-2: #b2b9c1; --ink-3: #8a929b;
+    --rule: #2a2f34; --rule-2: #3a4047; --accent: #4cc39e; --accent-soft: #163029; --accent-ink: #06261d;
+    --good: #4cc276; --good-soft: #15301f; --bad: #f0776a; --bad-soft: #3a1c19; --warn: #e0a53a; --warn-soft: #33270f;
+    --s1: #3987e5; --s2: #d95926; --s3: #199e70;
     color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
-  --paper: #0e1210; --surface: #171c19; --sunk: #121614;
-  --ink: #e7ebe7; --ink-2: #aeb8b2; --ink-3: #828d87; --rule: #2c3530;
-  --accent: #5fd0a5; --accent-ink: #05241a; --accent-soft: #17352b;
-  --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500;
+  --bg: #111315; --surface: #181b1e; --sunk: #1e2226; --ink: #e9ebee; --ink-2: #b2b9c1; --ink-3: #8a929b;
+  --rule: #2a2f34; --rule-2: #3a4047; --accent: #4cc39e; --accent-soft: #163029; --accent-ink: #06261d;
+  --good: #4cc276; --good-soft: #15301f; --bad: #f0776a; --bad-soft: #3a1c19; --warn: #e0a53a; --warn-soft: #33270f;
+  --s1: #3987e5; --s2: #d95926; --s3: #199e70;
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
-body { margin: 0; background: var(--paper); color: var(--ink); font: 15px/1.5 var(--f-body); }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.55 var(--f-body); }
 h1, h2, h3, p, ul, ol, figure, fieldset { margin: 0; padding: 0; }
 fieldset { border: 0; min-width: 0; }
 a { color: var(--accent); }
-.mono, td.n, th.n { font-family: var(--f-mono); font-variant-numeric: tabular-nums; }
+b { font-weight: 600; }
+.mono, td.n { font-family: var(--f-mono); font-variant-numeric: tabular-nums; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+[hidden] { display: none !important; }
 
-.top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 18px; padding: 18px 24px 14px; border-bottom: 1px solid var(--rule); }
-.brand { font: 700 26px/1 var(--f-display); letter-spacing: .04em; text-transform: uppercase; }
+/* top bar */
+.top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; padding: 16px 24px; border-bottom: 1px solid var(--rule); background: var(--surface); }
+.brand { font-weight: 700; font-size: 19px; letter-spacing: -.01em; }
 .brand span { color: var(--accent); }
-.top p { color: var(--ink-2); max-width: 70ch; }
+.top p { color: var(--ink-3); font-size: 14px; }
 
-.grid { display: grid; grid-template-columns: 330px minmax(0, 1fr); gap: 24px; padding: 20px 24px 48px; max-width: 1440px; margin: 0 auto; align-items: start; }
-@media (max-width: 900px) { .grid { grid-template-columns: minmax(0, 1fr); padding: 16px 16px 40px; } .top { padding: 16px; } }
+.grid { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 24px; padding: 24px; max-width: 1400px; margin: 0 auto; align-items: start; }
+@media (max-width: 920px) { .grid { grid-template-columns: minmax(0, 1fr); padding: 16px; gap: 16px; } .top { padding: 14px 16px; } }
 
-/* ---------- order form ---------- */
-.panel { background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; padding: 16px; display: flex; flex-direction: column; gap: 18px; }
-@media (min-width: 901px) { .panel { position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow-y: auto; } }
-.panel h2 { font: 600 13px/1 var(--f-display); letter-spacing: .12em; text-transform: uppercase; color: var(--ink-3); }
-.fld { display: flex; flex-direction: column; gap: 6px; }
-.fld > label, .fld > legend, .lab { font-weight: 600; font-size: 13.5px; }
-.hint { font-size: 12.5px; color: var(--ink-3); line-height: 1.4; }
+/* ---------- inputs ---------- */
+.panel { background: var(--surface); border: 1px solid var(--rule); border-radius: 10px; padding: 18px; display: flex; flex-direction: column; gap: 20px; }
+@media (min-width: 921px) { .panel { position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow-y: auto; } }
+.panel > h2 { font-size: 13px; font-weight: 600; color: var(--ink-3); }
+.fld { display: flex; flex-direction: column; gap: 7px; }
+.fld > label, .fld > legend, .lab { font-weight: 600; font-size: 14px; padding: 0; }
+.hint { font-size: 12.5px; color: var(--ink-3); line-height: 1.45; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .row.two > * { flex: 1 1 110px; }
-input[type=number], select {
-  font: 500 14px/1.2 var(--f-mono); color: var(--ink); background: var(--sunk); border: 1px solid var(--rule);
-  border-radius: 4px; padding: 7px 8px; width: 100%; min-width: 0;
-}
+input[type=number], select { font: 500 14px/1.2 var(--f-mono); color: var(--ink); background: var(--surface); border: 1px solid var(--rule-2); border-radius: 6px; padding: 8px 9px; width: 100%; min-width: 0; }
 input[type=number]:hover, select:hover { border-color: var(--ink-3); }
 .unit { display: flex; align-items: center; gap: 6px; }
 .unit span { font: 500 13px var(--f-mono); color: var(--ink-3); white-space: nowrap; }
-.mini { display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; color: var(--ink-2); }
+.mini { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--ink-2); }
 
-.seg { display: flex; border: 1px solid var(--rule); border-radius: 5px; overflow: hidden; background: var(--sunk); }
-.seg label { flex: 1; position: relative; text-align: center; cursor: pointer; }
-.seg input { position: absolute; opacity: 0; inset: 0; cursor: pointer; }
-.seg span { display: block; padding: 7px 6px; font-size: 13.5px; font-weight: 500; color: var(--ink-2); border-left: 1px solid var(--rule); }
-.seg label:first-child span { border-left: 0; }
-.seg input:checked + span { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
-.seg input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: -3px; }
+.seg { display: flex; gap: 6px; }
+.seg label { flex: 1; position: relative; cursor: pointer; }
+.seg input { position: absolute; opacity: 0; inset: 0; cursor: pointer; margin: 0; }
+.seg span { display: block; height: 100%; padding: 7px 6px; text-align: center; font-size: 13.5px; font-weight: 500; color: var(--ink-2); border: 1px solid var(--rule-2); border-radius: 6px; background: var(--surface); }
+.seg label:hover span { border-color: var(--ink-3); }
+.seg input:checked + span { border-color: var(--accent); background: var(--accent-soft); color: var(--ink); font-weight: 600; box-shadow: inset 0 0 0 1px var(--accent); }
+.seg input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
 .seg.stack { flex-direction: column; }
-.seg.stack span { text-align: left; padding: 8px 10px; border-left: 0; border-top: 1px solid var(--rule); }
-.seg.stack label:first-child span { border-top: 0; }
-.seg.stack b { display: block; font-weight: 600; }
-.seg.stack small { font-size: 12px; opacity: .85; font-weight: 400; }
-.check { display: flex; gap: 8px; align-items: flex-start; font-size: 13.5px; }
+.seg.stack span { text-align: left; padding: 9px 11px; }
+.seg.stack b { display: block; font-weight: 600; color: var(--ink); }
+.seg.stack small { font-size: 12.5px; color: var(--ink-3); font-weight: 400; }
+.check { display: flex; gap: 8px; align-items: flex-start; font-size: 13.5px; color: var(--ink-2); cursor: pointer; }
 .check input { margin-top: 3px; accent-color: var(--accent); }
-details.adv { border-top: 1px solid var(--rule); padding-top: 12px; }
-details.adv summary { cursor: pointer; font-weight: 600; font-size: 13.5px; }
+details.adv { border-top: 1px solid var(--rule); padding-top: 14px; }
+details.adv summary { cursor: pointer; font-weight: 600; font-size: 14px; }
 details.adv .inner { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
-[hidden] { display: none !important; }
 
-/* ---------- datasheet ---------- */
-.sheet { background: var(--surface); border: 1px solid var(--rule); border-top: 5px solid var(--ink); border-radius: 0 0 6px 6px; padding: 22px 26px 28px; display: flex; flex-direction: column; gap: 26px; min-width: 0; }
-@media (max-width: 600px) { .sheet { padding: 18px 16px 22px; } }
-.titleblock { display: flex; flex-wrap: wrap; gap: 14px 24px; justify-content: space-between; align-items: flex-start; }
-.titleblock .kind { font: 600 13px/1 var(--f-display); letter-spacing: .14em; text-transform: uppercase; color: var(--accent); margin-bottom: 8px; }
-h1 { font: 700 clamp(30px, 4.4vw, 46px)/0.98 var(--f-display); letter-spacing: .01em; text-transform: uppercase; text-wrap: balance; max-width: 18ch; }
-.meta { display: flex; flex-wrap: wrap; gap: 4px 0; margin-top: 12px; font: 500 13px var(--f-mono); color: var(--ink-2); }
-.meta span { padding-right: 12px; margin-right: 12px; border-right: 1px solid var(--rule); }
-.meta span:last-child { border: 0; }
-.stamp { border: 2px solid var(--ink); border-radius: 4px; padding: 10px 14px 10px 12px; display: flex; gap: 10px; align-items: center; max-width: 320px; background: var(--surface); }
-.stamp svg { flex: none; }
-.stamp b { display: block; font: 700 19px/1.05 var(--f-display); letter-spacing: .06em; text-transform: uppercase; }
-.stamp small { display: block; font-size: 12.5px; color: var(--ink-2); margin-top: 3px; line-height: 1.35; }
-.stamp.ok { border-color: var(--good); } .stamp.bad { border-color: var(--crit); } .stamp.busy { border-color: var(--ink-3); border-style: dashed; }
-.bar { height: 4px; background: var(--rule); border-radius: 2px; margin-top: 7px; overflow: hidden; }
+/* ---------- results ---------- */
+.sheet { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.card { background: var(--surface); border: 1px solid var(--rule); border-radius: 10px; padding: 20px 22px; min-width: 0; }
+@media (max-width: 600px) { .card { padding: 16px; } }
+
+.head { display: flex; flex-wrap: wrap; gap: 12px 20px; justify-content: space-between; align-items: flex-start; }
+h1 { font-size: clamp(22px, 2.6vw, 28px); line-height: 1.2; font-weight: 700; letter-spacing: -.015em; text-wrap: balance; }
+.meta { margin-top: 6px; font-size: 13.5px; color: var(--ink-3); }
+.meta span + span::before { content: "·"; margin: 0 8px; }
+.status { display: flex; gap: 10px; align-items: center; padding: 9px 14px; border-radius: 8px; font-size: 14px; max-width: 360px; }
+.status svg { flex: none; }
+.status b { display: block; font-size: 14.5px; }
+.status small { display: block; color: var(--ink-2); font-size: 12.5px; line-height: 1.35; }
+.status.ok { background: var(--good-soft); } .status.bad { background: var(--bad-soft); } .status.busy { background: var(--sunk); }
+.bar { height: 4px; background: var(--rule); border-radius: 2px; margin-top: 6px; overflow: hidden; width: 180px; max-width: 100%; }
 .bar i { display: block; height: 100%; width: 0; background: var(--accent); }
-.lead { font-size: 16px; max-width: 72ch; }
 
-.sec > h2 { font: 600 15px/1 var(--f-display); letter-spacing: .14em; text-transform: uppercase; display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
-.sec > h2::after { content: ""; flex: 1; height: 1px; background: var(--rule); }
-.sec > h2 .tools { order: 3; }
-.sub { color: var(--ink-2); font-size: 13.5px; max-width: 75ch; margin: -6px 0 12px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); border: 1px solid var(--rule); border-radius: 8px; overflow: hidden; margin-top: 18px; }
+.tile { padding: 12px 14px; display: flex; flex-direction: column; gap: 2px; border-right: 1px solid var(--rule); border-bottom: 1px solid var(--rule); margin: 0 -1px -1px 0; }
+.tile .k { font-size: 12.5px; color: var(--ink-3); }
+.tile .v { font: 600 22px/1.2 var(--f-mono); letter-spacing: -.02em; }
+.tile .v small { font-size: 13px; font-weight: 500; color: var(--ink-3); margin-left: 3px; }
+.tile .t { font-size: 12px; color: var(--ink-3); display: flex; gap: 6px; align-items: center; }
+.ok-t { color: var(--good); font-weight: 600; } .bad-t { color: var(--bad); font-weight: 600; }
 
-.notes { list-style: none; display: flex; flex-direction: column; gap: 8px; }
-.notes li { display: grid; grid-template-columns: 22px 1fr; gap: 10px; padding: 10px 12px; background: var(--sunk); border-left: 4px solid var(--ink-3); border-radius: 0 4px 4px 0; font-size: 14px; }
-.notes li b { font-weight: 600; }
-.notes li.crit { border-left-color: var(--crit); } .notes li.warn { border-left-color: var(--warn); } .notes li.tip { border-left-color: var(--accent); }
-.notes svg { margin-top: 2px; }
+.alerts { list-style: none; display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
+.alerts li { display: grid; grid-template-columns: 20px 1fr; gap: 10px; align-items: start; font-size: 14px; padding: 10px 12px; border-radius: 8px; }
+.alerts li.crit { background: var(--bad-soft); } .alerts li.warn { background: var(--warn-soft); }
+.alerts svg { margin-top: 2px; }
+
+/* tabs */
+.tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--rule); margin: -6px -2px 20px; overflow-x: auto; }
+.tabs button { font: 500 14px var(--f-body); color: var(--ink-3); background: none; border: 0; border-bottom: 2px solid transparent; padding: 9px 12px 10px; cursor: pointer; white-space: nowrap; }
+.tabs button:hover { color: var(--ink); }
+.tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
+.panel-body { display: flex; flex-direction: column; gap: 22px; }
+.blk h3 { font-size: 15px; font-weight: 600; margin-bottom: 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.blk h3 .grow { flex: 1; }
+.sub { color: var(--ink-2); font-size: 13.5px; max-width: 78ch; }
+.blk > .sub { margin-bottom: 12px; }
+.note { color: var(--ink-2); font-size: 13.5px; max-width: 80ch; margin-top: 12px; padding-left: 12px; border-left: 2px solid var(--rule-2); }
+.goodtoknow { list-style: none; display: flex; flex-direction: column; gap: 8px; font-size: 13.5px; color: var(--ink-2); max-width: 82ch; }
+.goodtoknow li { padding-left: 14px; position: relative; }
+.goodtoknow li::before { content: ""; position: absolute; left: 0; top: .62em; width: 5px; height: 5px; border-radius: 50%; background: var(--ink-3); }
 
 .scroll { overflow-x: auto; }
-.scroll table { min-width: 540px; }
+.scroll table { min-width: 520px; }
 table { border-collapse: collapse; width: 100%; font-size: 14px; }
-th { font: 600 12px/1.25 var(--f-display); letter-spacing: .1em; text-transform: uppercase; color: var(--ink-3); text-align: left; padding: 6px 12px 6px 0; border-bottom: 1.5px solid var(--ink); vertical-align: bottom; white-space: nowrap; }
-td { padding: 7px 12px 7px 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
+th { font-size: 12.5px; font-weight: 600; color: var(--ink-3); text-align: left; padding: 8px 14px 8px 0; border-bottom: 1px solid var(--rule-2); vertical-align: bottom; white-space: nowrap; }
+td { padding: 9px 14px 9px 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
+tr:last-child td { border-bottom: 0; }
 th.n, td.n { text-align: right; white-space: nowrap; }
-td.ref { font: 600 14px var(--f-mono); white-space: nowrap; }
-td.use { font-weight: 600; color: var(--ink); background: var(--accent-soft); padding-left: 10px; padding-right: 10px; }
-th.use { padding-left: 10px; padding-right: 10px; color: var(--ink); }
+td.ref { font: 600 13.5px var(--f-mono); white-space: nowrap; }
+td.use { font-weight: 600; color: var(--ink); }
+th.use { color: var(--ink); }
 td.dim { color: var(--ink-3); }
-.pill { display: inline-flex; align-items: center; gap: 5px; font: 600 11.5px/1 var(--f-display); letter-spacing: .08em; text-transform: uppercase; padding: 3px 7px 3px 5px; border-radius: 3px; border: 1px solid var(--rule); white-space: nowrap; vertical-align: 1px; }
-.pill i { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); }
-.pill.ok i { background: var(--good); } .pill.bad i { background: var(--crit); border-radius: 1px; transform: rotate(45deg); }
+.mark { font: 600 12px var(--f-body); margin-left: 6px; }
+.mark.ok { color: var(--good); } .mark.bad { color: var(--bad); }
 
-.btn { font: 600 13px/1 var(--f-body); color: var(--ink); background: var(--surface); border: 1px solid var(--ink-3); border-radius: 4px; padding: 7px 11px; cursor: pointer; white-space: nowrap; letter-spacing: 0; text-transform: none; }
-.btn:hover { border-color: var(--ink); background: var(--sunk); }
+.btn { font: 500 13px/1 var(--f-body); color: var(--ink); background: var(--surface); border: 1px solid var(--rule-2); border-radius: 6px; padding: 7px 11px; cursor: pointer; white-space: nowrap; }
+.btn:hover { border-color: var(--ink-3); background: var(--sunk); }
 
-.schem { background: var(--sunk); border: 1px solid var(--rule); border-radius: 4px; padding: 8px; }
+.schem { background: var(--sunk); border-radius: 8px; padding: 10px; }
 .schem svg { display: block; margin: 0 auto; max-width: none; }
-.schem .w { stroke: var(--ink); stroke-width: 1.6; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.schem .w { stroke: var(--ink); stroke-width: 1.5; fill: none; stroke-linecap: round; stroke-linejoin: round; }
 .schem .body { fill: var(--surface); }
-.schem .tl { fill: var(--accent-soft); }
+.schem .tl { fill: var(--surface); }
 .schem .dot { fill: var(--ink); }
 .schem text { font: 600 12px var(--f-mono); fill: var(--ink); }
-.schem text.p { font: 600 12px var(--f-display); letter-spacing: .08em; text-transform: uppercase; fill: var(--ink-2); }
+.schem text.p { font: 600 12px var(--f-body); fill: var(--ink-2); }
 .schem text.q { font: 500 11.5px var(--f-mono); fill: var(--ink-3); }
-.two-col { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
+.two-col { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 
-.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; color: var(--ink-2); margin-bottom: 6px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; color: var(--ink-2); margin-bottom: 4px; }
 .legend span { display: inline-flex; align-items: center; gap: 7px; }
-.legend i { width: 18px; height: 0; border-top: 2.5px solid; }
-.legend i.dash { border-top-style: dashed; border-top-width: 2px; }
+.legend i { width: 16px; height: 0; border-top: 2.5px solid; }
 .chart { position: relative; }
 .chart svg { display: block; width: 100%; touch-action: pan-y; }
 .chart .grid-l { stroke: var(--rule); stroke-width: 1; }
-.chart .axis { stroke: var(--ink-3); stroke-width: 1; }
+.chart .axis { stroke: var(--rule-2); stroke-width: 1; }
 .chart text { font: 500 11.5px var(--f-mono); fill: var(--ink-3); }
-.chart text.t { font: 600 11px var(--f-display); letter-spacing: .1em; text-transform: uppercase; fill: var(--ink-2); }
-.chart .band { fill: var(--accent); opacity: .09; }
-.chart .band-e { stroke: var(--accent); stroke-width: 1; stroke-dasharray: 2 3; }
-.chart .spec { stroke: var(--ink-2); stroke-width: 1; stroke-dasharray: 6 4; }
+.chart text.t { font: 500 11.5px var(--f-body); fill: var(--ink-3); }
+.chart .band { fill: var(--ink); opacity: .045; }
+.chart .band-e { stroke: var(--rule-2); stroke-width: 1; }
+.chart .spec { stroke: var(--ink-2); stroke-width: 1; stroke-dasharray: 5 4; }
 .chart path.tr { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
-.chart path.tr.ghost { stroke-width: 1.4; stroke-dasharray: 5 4; opacity: .75; }
-.chart .cross { stroke: var(--ink-2); stroke-width: 1; }
+.chart path.tr.ghost { stroke-width: 1.4; stroke-dasharray: 5 4; opacity: .7; }
+.chart .cross { stroke: var(--ink-3); stroke-width: 1; }
 .chart circle.mk { stroke: var(--surface); stroke-width: 2; }
-.c1 { stroke: var(--s1); color: var(--s1); } .c2 { stroke: var(--s2); color: var(--s2); } .c3 { stroke: var(--s3); color: var(--s3); } .c4 { stroke: var(--s4); color: var(--s4); }
-circle.c1 { fill: var(--s1); } circle.c2 { fill: var(--s2); } circle.c3 { fill: var(--s3); } circle.c4 { fill: var(--s4); }
-.tip-box { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--ink-3); border-radius: 4px; padding: 7px 9px; font-size: 12.5px; box-shadow: 0 4px 14px rgba(0,0,0,.14); min-width: 150px; z-index: 2; }
+.c1 { stroke: var(--s1); color: var(--s1); } .c2 { stroke: var(--s2); color: var(--s2); } .c3 { stroke: var(--s3); color: var(--s3); }
+circle.c1 { fill: var(--s1); } circle.c2 { fill: var(--s2); } circle.c3 { fill: var(--s3); }
+.tip-box { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--rule-2); border-radius: 6px; padding: 7px 9px; font-size: 12.5px; box-shadow: 0 4px 14px rgba(0,0,0,.12); min-width: 160px; z-index: 2; }
 .tip-box b { display: block; font: 600 12.5px var(--f-mono); margin-bottom: 4px; }
 .tip-box div { display: flex; justify-content: space-between; gap: 14px; align-items: center; color: var(--ink-2); }
 .tip-box div span { display: inline-flex; align-items: center; gap: 6px; }
 .tip-box i { width: 10px; height: 0; border-top: 2.5px solid; }
 .tip-box div em { font: 500 12.5px var(--f-mono); font-style: normal; color: var(--ink); }
-.chart-opts { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 4px 0 2px; }
 
-.yield { display: grid; grid-template-columns: auto 1fr; gap: 6px 22px; align-items: center; }
-.yield .big { font: 700 54px/0.9 var(--f-display); letter-spacing: .01em; }
-.yield .big small { font-size: 22px; color: var(--ink-3); margin-left: 2px; }
-@media (max-width: 600px) { .yield { grid-template-columns: 1fr; } }
+.yield { display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: center; }
+.yield .big { font: 600 44px/1 var(--f-mono); letter-spacing: -.03em; }
+.yield .big small { font-size: 20px; color: var(--ink-3); margin-left: 2px; }
+.yield > div:last-child { flex: 1 1 320px; }
 
 .steps { list-style: none; counter-reset: st; display: flex; flex-direction: column; }
-.steps > li { counter-increment: st; display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 0 10px; padding: 12px 0; border-bottom: 1px solid var(--rule); }
-.steps > li::before { content: counter(st); font: 700 22px/1 var(--f-display); color: var(--ink-3); }
-.steps h3 { font: 600 15px/1.3 var(--f-body); display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin-bottom: 4px; }
+.steps > li { counter-increment: st; display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 0 10px; padding: 14px 0; border-bottom: 1px solid var(--rule); }
+.steps > li:last-child { border-bottom: 0; }
+.steps > li::before { content: counter(st); font: 600 13px/22px var(--f-mono); color: var(--ink-3); width: 22px; height: 22px; border-radius: 50%; background: var(--sunk); text-align: center; }
+.steps h3 { font-size: 15px; font-weight: 600; display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin-bottom: 4px; }
 .steps p { color: var(--ink-2); max-width: 78ch; font-size: 14px; }
 .steps p + p { margin-top: 5px; }
-.eq { font: 500 13px/1.7 var(--f-mono); color: var(--ink); background: var(--sunk); border-radius: 4px; padding: 6px 10px; margin: 6px 0 2px; overflow-x: auto; white-space: nowrap; }
-.tag { font: 600 11px/1 var(--f-display); letter-spacing: .1em; text-transform: uppercase; padding: 3px 6px; border-radius: 3px; background: var(--accent-soft); color: var(--ink); }
-.tag.t2 { background: transparent; border: 1px solid var(--ink-3); }
-.fine { font-size: 13.5px; color: var(--ink-2); max-width: 80ch; }
+.eq { font: 500 13px/1.7 var(--f-mono); color: var(--ink); background: var(--sunk); border-radius: 6px; padding: 6px 10px; margin: 6px 0 2px; overflow-x: auto; white-space: nowrap; }
+.tag { font: 500 11.5px/1 var(--f-body); padding: 3px 7px; border-radius: 10px; background: var(--sunk); color: var(--ink-2); border: 1px solid var(--rule); }
+.tag.t2 { background: transparent; }
+.fine { font-size: 14px; color: var(--ink-2); }
 .fine ul { margin: 6px 0 0 18px; display: flex; flex-direction: column; gap: 4px; }
-.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 18px 28px; }
-.cols h3 { font: 600 13px/1 var(--f-display); letter-spacing: .1em; text-transform: uppercase; margin-bottom: 6px; color: var(--ink); }
-.about { max-width: 1440px; margin: 0 auto; padding: 22px 24px 40px; border-top: 1px solid var(--rule); display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 18px 32px; font-size: 14px; color: var(--ink-2); }
-.about h2 { font: 600 13px/1 var(--f-display); letter-spacing: .12em; text-transform: uppercase; color: var(--ink); margin-bottom: 8px; }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 20px 28px; }
+.cols h3 { font-size: 14px; font-weight: 600; color: var(--ink); }
+.err { padding: 14px 16px; border-radius: 8px; background: var(--bad-soft); }
+
+.about { max-width: 1400px; margin: 0 auto; padding: 8px 24px 40px; display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 18px 32px; font-size: 13.5px; color: var(--ink-2); }
+.about h2 { font-size: 13.5px; font-weight: 600; color: var(--ink); margin-bottom: 4px; }
 .about p { max-width: 60ch; }
-@media (max-width: 900px) { .about { padding: 18px 16px 32px; } }
-.err { padding: 14px; border: 2px solid var(--crit); border-radius: 4px; }
+@media (max-width: 920px) { .about { padding: 4px 16px 32px; } }
 @media (prefers-reduced-motion: no-preference) { .bar i { transition: width .15s linear; } }
 </style>
 </head>
@@ -209,10 +222,10 @@ circle.c1 { fill: var(--s1); } circle.c2 { fill: var(--s2); } circle.c3 { fill: 
 
 <main class="grid">
 <form class="panel" id="form" autocomplete="off">
-  <h2>Your request</h2>
+  <h2>Describe what you need</h2>
 
   <fieldset class="fld">
-    <legend>Circuit</legend>
+    <legend>1 · Circuit</legend>
     <div class="seg stack">
       <label><input type="radio" name="circuit" id="c-wilk" value="wilkinson" checked><span><b>Wilkinson divider</b><small>Splits power in two, same phase, outputs isolated</small></span></label>
       <label><input type="radio" name="circuit" id="c-bl" value="branchline"><span><b>Branch-line hybrid, 90°</b><small>Two equal outputs, 90° apart (quadrature)</small></span></label>
@@ -221,7 +234,7 @@ circle.c1 { fill: var(--s1); } circle.c2 { fill: var(--s2); } circle.c3 { fill: 
   </fieldset>
 
   <fieldset class="fld">
-    <legend>Built with</legend>
+    <legend>2 · Build it with</legend>
     <div class="seg">
       <label><input type="radio" name="tech" id="t-l" value="lumped" checked><span>L and C parts</span></label>
       <label><input type="radio" name="tech" id="t-ms" value="ms"><span>Microstrip</span></label>
@@ -230,7 +243,7 @@ circle.c1 { fill: var(--s1); } circle.c2 { fill: var(--s2); } circle.c3 { fill: 
   </fieldset>
 
   <div class="fld">
-    <span class="lab">Frequency band</span>
+    <span class="lab">3 · Frequency band</span>
     <div class="row">
       <input type="number" id="f1" value="10" min="0" step="any" aria-label="Band start" style="flex:1 1 60px">
       <span class="hint">to</span>
@@ -240,10 +253,10 @@ circle.c1 { fill: var(--s1); } circle.c2 { fill: var(--s2); } circle.c3 { fill: 
   </div>
 
   <div class="row two">
-    <div class="fld"><label for="z0">System impedance</label><div class="unit"><input type="number" id="z0" value="50" min="1" step="any"><span>Ω</span></div></div>
+    <div class="fld"><label for="z0">4 · Impedance</label><div class="unit"><input type="number" id="z0" value="50" min="1" step="any"><span>Ω</span></div></div>
     <div class="fld"><label for="spec">Target</label><div class="unit"><input type="number" id="spec" value="15" min="3" max="40" step="1"><span>dB</span></div></div>
   </div>
-  <p class="hint" style="margin-top:-12px">Target is the return loss and isolation you want across the whole band. 15 dB is a common student-lab figure, 20 dB is good.</p>
+  <p class="hint" style="margin-top:-12px">Target: how far below 0 dB the reflections and leakage must stay across the whole band. 15 dB suits most student work, 20 dB is good.</p>
 
   <fieldset class="fld" id="row-sections">
     <legend>Sections</legend>
@@ -259,8 +272,8 @@ circle.c1 { fill: var(--s1); } circle.c2 { fill: var(--s2); } circle.c3 { fill: 
     <fieldset class="fld">
       <legend>L-C cells per quarter-wave</legend>
       <div class="seg">
-        <label><input type="radio" name="cells" id="m1" value="1" checked><span>1 (fewest parts)</span></label>
-        <label><input type="radio" name="cells" id="m2" value="2"><span>2 (wider band)</span></label>
+        <label><input type="radio" name="cells" id="m1" value="1" checked><span>1 · fewest parts</span></label>
+        <label><input type="radio" name="cells" id="m2" value="2"><span>2 · wider band</span></label>
       </div>
     </fieldset>
     <label class="check"><input type="checkbox" id="opt" checked><span>Optimise the values for my band when the textbook formulas miss the target</span></label>
@@ -898,10 +911,10 @@ if (typeof module !== 'undefined') module.exports = RF;
   const band = c => `${num(c.f1 / funitOf(c.f2), 4)}–${fmtF(c.f2, 4)}`;
   const funitOf = f => f >= 1e9 ? 1e9 : f >= 1e6 ? 1e6 : 1e3;
   const ICON = {
-    ok: '<svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><circle cx="13" cy="13" r="12" fill="var(--good)"/><path d="M7.5 13.5l3.6 3.6 7.4-8" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-    bad: '<svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect x="1" y="1" width="24" height="24" rx="3" fill="var(--crit)"/><path d="M8 8l10 10M18 8L8 18" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/></svg>',
-    busy: '<svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><circle cx="13" cy="13" r="11" fill="none" stroke="var(--ink-3)" stroke-width="2"/><path d="M13 7v6.5l4 2.5" fill="none" stroke="var(--ink-3)" stroke-width="2" stroke-linecap="round"/></svg>',
-    crit: '<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2l8.5 15h-17z" fill="var(--crit)"/><path d="M10 7.5v4.5M10 14.4v.2" stroke="#fff" stroke-width="1.9" stroke-linecap="round"/></svg>',
+    ok: '<svg width="22" height="22" viewBox="0 0 26 26" aria-hidden="true"><circle cx="13" cy="13" r="12" fill="var(--good)"/><path d="M7.5 13.5l3.6 3.6 7.4-8" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    bad: '<svg width="22" height="22" viewBox="0 0 26 26" aria-hidden="true"><rect x="1" y="1" width="24" height="24" rx="5" fill="var(--bad)"/><path d="M8 8l10 10M18 8L8 18" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/></svg>',
+    busy: '<svg width="22" height="22" viewBox="0 0 26 26" aria-hidden="true"><circle cx="13" cy="13" r="11" fill="none" stroke="var(--ink-3)" stroke-width="2"/><path d="M13 7v6.5l4 2.5" fill="none" stroke="var(--ink-3)" stroke-width="2" stroke-linecap="round"/></svg>',
+    crit: '<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2l8.5 15h-17z" fill="var(--bad)"/><path d="M10 7.5v4.5M10 14.4v.2" stroke="#fff" stroke-width="1.9" stroke-linecap="round"/></svg>',
     warn: '<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2l8.5 15h-17z" fill="var(--warn)"/><path d="M10 7.5v4.5M10 14.4v.2" stroke="#1a1a1a" stroke-width="1.9" stroke-linecap="round"/></svg>',
     tip: '<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8.5" fill="none" stroke="var(--accent)" stroke-width="1.8"/><path d="M10 9v5M10 6v.2" stroke="var(--accent)" stroke-width="1.9" stroke-linecap="round"/></svg>'
   };
@@ -965,7 +978,7 @@ if (typeof module !== 'undefined') module.exports = RF;
   }
 
   /* ---------- compute ---------- */
-  let run = 0, st = null, overlay = false;
+  let run = 0, st = null, overlay = false, tab = 'design', showAll = false;
   function compute() {
     run++; const my = run, cfg = readCfg(), bad = problem(cfg);
     if (bad) { st = null; sheet.innerHTML = `<div class="err"><b>Can't calculate yet.</b> ${bad}</div>`; return; }
@@ -1173,7 +1186,7 @@ if (typeof module !== 'undefined') module.exports = RF;
     hit.addEventListener('pointermove', move); hit.addEventListener('pointerdown', move);
     hit.addEventListener('pointerleave', () => { hov.style.display = 'none'; tip.style.display = 'none'; });
   }
-  let rz; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => charts.forEach(drawChart), 120); });
+  let rz; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (tab === 'perf') charts.forEach(drawChart); }, 120); });
 
   /* ---------- text blocks ---------- */
   const TECH = { lumped: 'Lumped L-C', ms: 'Microstrip', sl: 'Stripline' };
@@ -1268,10 +1281,12 @@ if (typeof module !== 'undefined') module.exports = RF;
   function partsTable() {
     const { d, cfg } = st, hasOpt = !!st.opt;
     if (d.lumped) {
-      const moved = d.params.some((p, i) => Math.abs(Math.log(st.use[i] / (st.opt || st.formula)[i])) > 0.12);
-      const note = `<p class="sub" style="margin:10px 0 0"><b>Why “Use this” can differ from the other columns:</b> the formula values are exact only at the centre frequency. ${st.opt ? 'The optimiser re-tuned every value together for your whole band. ' : ''}Then each value was rounded to a standard value you can buy, and neighbouring standard values were tried one part at a time and kept when they made the worst point in your band better${st.refChanged ? ` (${st.refChanged} swap${st.refChanged > 1 ? 's' : ''} helped here)` : ''}.${moved ? ' Some parts moved by more than one standard step, which is expected when the band is wide.' : ''} Build with the highlighted column.</p>`;
-      return `<div class="scroll"><table><thead><tr><th>Ref</th><th>Part</th><th class="n">Qty</th><th class="n">Formula</th>${hasOpt ? '<th class="n">Optimised</th>' : ''}<th class="n use">Use this</th></tr></thead><tbody>${d.params.map((p, i) =>
-        `<tr><td class="ref">${p.des}</td><td>${p.role}</td><td class="n">${p.count}</td><td class="n dim">${fmtV(p.kind, st.formula[i])}</td>${hasOpt ? `<td class="n dim">${fmtV(p.kind, st.opt[i])}</td>` : ''}<td class="n use">${fmtV(p.kind, st.use[i])}</td></tr>`).join('')}</tbody></table></div>${note}`;
+      const extra = showAll ? `<th class="n">Formula</th>${hasOpt ? '<th class="n">Optimised</th>' : ''}` : '';
+      const note = showAll
+        ? `<p class="note">The formula values are exact only at the centre frequency. ${st.opt ? 'The optimiser re-tuned every value together for your whole band. ' : ''}Each value was then rounded to a standard ${cfg.parts.lcSeries} or ${cfg.parts.rSeries} value, and neighbouring standard values were tried one part at a time and kept when they improved the worst point in your band${st.refChanged ? ` (${st.refChanged} swap${st.refChanged > 1 ? 's' : ''} helped)` : ''}. Build with the Value column.</p>`
+        : `<p class="note">Standard ${cfg.parts.lcSeries} / ${cfg.parts.rSeries} values, checked across your whole band. They can differ from the textbook formula values; tick “Compare with formula values” to see both.</p>`;
+      return `<div class="scroll"><table><thead><tr><th>Ref</th><th>Part</th><th class="n">Qty</th>${extra}<th class="n use">Value</th></tr></thead><tbody>${d.params.map((p, i) =>
+        `<tr><td class="ref">${p.des}</td><td>${p.role}</td><td class="n">${p.count}</td>${showAll ? `<td class="n dim">${fmtV(p.kind, st.formula[i])}</td>${hasOpt ? `<td class="n dim">${fmtV(p.kind, st.opt[i])}</td>` : ''}` : ''}<td class="n use">${fmtV(p.kind, st.use[i])}</td></tr>`).join('')}</tbody></table></div>${note}`;
     }
     const ph = st.phys, lines = d.params.map((p, i) => [p, i]).filter(([p]) => p.kind === 'Z'), res = d.params.map((p, i) => [p, i]).filter(([p]) => p.kind === 'R');
     let h = `<div class="scroll"><table><thead><tr><th>Ref</th><th>Line</th><th class="n">Qty</th><th class="n">Impedance</th><th class="n use">Width</th><th class="n use">Length</th><th class="n">Loss</th></tr></thead><tbody>${lines.map(([p, i]) => {
@@ -1279,9 +1294,9 @@ if (typeof module !== 'undefined') module.exports = RF;
       return `<tr><td class="ref">${p.des}</td><td>${p.role}</td><td class="n">${p.count}</td><td class="n">${num(ph[i].Z, 4)} Ω</td><td class="n use">${ph[i].W.toFixed(3)} mm</td><td class="n use">${p.theta === 540 ? fmtLen(6 * q) + ' around' : fmtLen(q)}</td><td class="n dim">${num(ph[i].lossDbPerM * ph[i].lamG / 4, 2)} dB per λ/4</td></tr>`;
     }).join('')}</tbody></table></div>`;
     { const air = RF.C0 / d.f0 / 4 * 1000;
-      h += `<p class="sub" style="margin:10px 0 0"><b>These lengths are on your board${cfg.tech === 'ms' ? ' (microstrip, with ε(eff) of each line)' : ' (inside the dielectric)'}.</b> To check the design with ideal lines in a simulator, such as TLIN in Qucs-S or an ideal line in ADS, do not use these lengths: enter an electrical length of 90° (270° for a 3λ/4 arm), or a physical length of ${fmtLen(air)} in air. Use the widths and lengths above only with a microstrip or stripline component and your substrate.</p>`; }
-    if (d.circuit === 'ratrace') { const q = ph[lines[0][1]].lamG / 4 * 1000; h += `<p class="sub" style="margin:10px 0 0">Ring measured along the middle of the track: λ/4 arms of ${fmtLen(q)}, the 3λ/4 arm ${fmtLen(3 * q)}, mean radius ${fmtLen(6 * q / (2 * Math.PI))}.</p>`; }
-    if (res.length) h += `<div class="scroll" style="margin-top:14px"><table><thead><tr><th>Ref</th><th>Part</th><th class="n">Qty</th><th class="n">Ideal</th><th class="n use">Use this</th></tr></thead><tbody>${res.map(([p, i]) => `<tr><td class="ref">${p.des}</td><td>${p.role}</td><td class="n">${p.count}</td><td class="n dim">${fmtV('R', st.formula[i])}</td><td class="n use">${fmtV('R', st.use[i])}</td></tr>`).join('')}</tbody></table></div>`;
+      h += `<p class="note"><b>These lengths are on your board${cfg.tech === 'ms' ? ' (microstrip, with ε(eff) of each line)' : ' (inside the dielectric)'}.</b> To check the design with ideal lines in a simulator, such as TLIN in Qucs-S or an ideal line in ADS, do not use these lengths: enter an electrical length of 90° (270° for a 3λ/4 arm), or a physical length of ${fmtLen(air)} in air. Use the widths and lengths above only with a microstrip or stripline component and your substrate.</p>`; }
+    if (d.circuit === 'ratrace') { const q = ph[lines[0][1]].lamG / 4 * 1000; h += `<p class="note">Ring measured along the middle of the track: λ/4 arms of ${fmtLen(q)}, the 3λ/4 arm ${fmtLen(3 * q)}, mean radius ${fmtLen(6 * q / (2 * Math.PI))}.</p>`; }
+    if (res.length) h += `<div class="scroll" style="margin-top:14px"><table><thead><tr><th>Ref</th><th>Part</th><th class="n">Qty</th><th class="n">Ideal</th><th class="n use">Value</th></tr></thead><tbody>${res.map(([p, i]) => `<tr><td class="ref">${p.des}</td><td>${p.role}</td><td class="n">${p.count}</td><td class="n dim">${fmtV('R', st.formula[i])}</td><td class="n use">${fmtV('R', st.use[i])}</td></tr>`).join('')}</tbody></table></div>`;
     return h;
   }
   function perfTable() {
@@ -1296,91 +1311,124 @@ if (typeof module !== 'undefined') module.exports = RF;
       rows.push(['Amplitude imbalance, worst', s => s.imb.toFixed(2) + ' dB', s => s.imb <= spec.imb + 0.01, `≤ ${spec.imb} dB`]);
       rows.push([`Phase error from ${d.circuit === 'branchline' ? '90°' : '0°'}, worst`, s => s.phErr.toFixed(1) + '°', s => s.phErr <= spec.ph + 0.05, `≤ ${spec.ph}°`]);
     }
-    return `<div class="scroll"><table><thead><tr><th>Across ${band(st.cfg)}</th>${cols.map(c => `<th class="n${c[3] ? ' use' : ''}">${c[0]}<br><span style="font-weight:500;letter-spacing:.04em;text-transform:none">${c[1]}</span></th>`).join('')}<th class="n">Target</th></tr></thead><tbody>${rows.map(r =>
-      `<tr><td>${r[0]}</td>${cols.map(c => `<td class="n${c[3] ? ' use' : ''}">${r[1](c[2])}${r[2] ? ` <span class="pill ${r[2](c[2]) ? 'ok' : 'bad'}"><i></i>${r[2](c[2]) ? 'ok' : 'miss'}</span>` : ''}</td>`).join('')}<td class="n dim">${r[3]}</td></tr>`).join('')}</tbody></table></div>`;
+    return `<div class="scroll"><table><thead><tr><th>Across ${band(st.cfg)}</th>${cols.map(c => `<th class="n${c[3] ? ' use' : ''}">${c[0]}<br><span style="font-weight:400">${c[1]}</span></th>`).join('')}<th class="n">Target</th></tr></thead><tbody>${rows.map(r =>
+      `<tr><td>${r[0]}</td>${cols.map(c => `<td class="n${c[3] ? ' use' : ''}">${r[1](c[2])}${r[2] ? `<span class="mark ${r[2](c[2]) ? 'ok' : 'bad'}">${r[2](c[2]) ? '✓' : '✗'}</span>` : ''}</td>`).join('')}<td class="n dim">${r[3]}</td></tr>`).join('')}</tbody></table></div>`;
   }
   function render() {
     const { d, cfg, spec, sum } = st, wilk = d.circuit === 'wilkinson', nParts = d.params.reduce((a, p) => a + (p.kind === 'Z' ? 0 : p.count), 0);
-    const stamp = st.busy
-      ? `<div class="stamp busy">${ICON.busy}<div><b>Optimising</b><small>Trying thousands of value sets across your band</small><div class="bar"><i></i></div></div></div>`
+    const status = st.busy
+      ? `<div class="status busy">${ICON.busy}<div><b>Optimising…</b><small>Trying value sets across your band</small><div class="bar"><i></i></div></div></div>`
       : sum.use.pass
-        ? `<div class="stamp ok">${ICON.ok}<div><b>Meets ${spec.rl} dB target</b><small>across ${band(cfg)}, with ${d.lumped ? 'standard values and part losses' : 'board losses'}</small></div></div>`
-        : `<div class="stamp bad">${ICON.bad}<div><b>Misses target by ${sum.use.viol.toFixed(1)} dB</b><small>weakest point: ${st.worst.what} ${st.worst.value} at ${fmtF(st.worst.f)}</small></div></div>`;
-    const nts = notices();
-    const names = wilk ? ['Input match (S11)', 'Isolation between outputs (S32)', 'To each output (S21)', 'Output match (S22)'] : ['Input match (S11)', 'Isolation (S41)', 'Through output (S21)', 'Coupled output (S31)'];
-    const keys = wilk ? ['s11', 'iso', 'thru', 's22'] : ['s11', 'iso', 'thru', 'coup'];
+        ? `<div class="status ok">${ICON.ok}<div><b>Meets your ${spec.rl} dB target</b><small>across the whole band, with ${d.lumped ? 'standard values and part losses' : 'board losses'}</small></div></div>`
+        : `<div class="status bad">${ICON.bad}<div><b>Misses target by ${sum.use.viol.toFixed(1)} dB</b><small>${st.worst.what} is ${st.worst.value} at ${fmtF(st.worst.f)}</small></div></div>`;
+    const nts = notices(), alerts = nts.filter(n => n.lvl !== 'tip'), tips = nts.filter(n => n.lvl === 'tip');
+    const mc = st.mc, tol = cfg.tol, u = sum.use;
+    const ok = (good, txt) => `<span class="${good ? 'ok-t' : 'bad-t'}">${good ? '✓' : '✗'}</span>${txt}`;
+    const tiles = [
+      ['Input match, worst', dBs(u.s11), 'dB', ok(u.s11 <= -spec.rl + 0.05, `target ≤ −${spec.rl}`)],
+      wilk ? ['Output match, worst', dBs(u.s22), 'dB', ok(u.s22 <= -spec.rl + 0.05, `target ≤ −${spec.rl}`)] : null,
+      ['Isolation, worst', dBs(u.iso), 'dB', ok(u.iso <= -spec.rl + 0.05, `target ≤ −${spec.rl}`)],
+      ['Loss to each output', `${u.ilMin.toFixed(2)}–${u.ilMax.toFixed(2)}`, 'dB', '3.01 dB is a perfect split'],
+      wilk ? null : ['Balance, worst', u.imb.toFixed(2), `dB · ${u.phErr.toFixed(1)}°`, ok(u.imb <= spec.imb + 0.01 && u.phErr <= spec.ph + 0.05, `target ≤ ${spec.imb} dB, ${spec.ph}°`)],
+      ['Builds that pass', Math.round(100 * mc.yield), '%', `of ${mc.runs} with part tolerances`]
+    ].filter(Boolean);
+    const names = wilk ? ['Input match (S11)', 'Output match (S22)', 'Isolation between outputs (S32)'] : ['Input match (S11)', 'Isolation (S41)'];
+    const keys = wilk ? ['s11', 's22', 'iso'] : ['s11', 'iso'];
+    const splitNames = wilk ? ['To each output (S21)'] : ['Through (S21)', 'Coupled (S31)'], splitKeys = wilk ? ['thru'] : ['thru', 'coup'];
     const ghostName = d.lumped ? 'textbook-formula values' : 'ideal lossless lines';
-    const mc = st.mc, tol = cfg.tol;
     const tolText = d.lumped ? `inductors ±${num(tol.L * 100)}%, capacitors ±${num(tol.C * 100)}%, resistors ±${num(tol.R * 100)}%` : `εr ±${tol.er}, track width ±${num(tol.w * 100)}%${wilk ? `, resistors ±${num(tol.R * 100)}%` : ''}`;
+    const TABS = [['design', d.lumped ? 'Parts' : 'Dimensions'], ['perf', 'Performance'], ['tol', 'Tolerance'], ['how', 'How it was calculated'], ['src', 'Limits and sources']];
+    const meta = [`${band(cfg)} (${num(cfg.f2 / cfg.f1)}:1)`, `centre ${fmtF(d.f0, 4)}`, `Z₀ ${num(cfg.z0)} Ω`, d.lumped ? `${nParts} parts` : cfg.tech === 'ms' ? `microstrip, εr ${cfg.sub.er}, h ${cfg.sub.h} mm` : `stripline, εr ${cfg.sub.er}, b ${cfg.sub.b} mm`];
     sheet.innerHTML = `
-<header class="titleblock">
-  <div>
-    <div class="kind">${TECH[cfg.tech]} design sheet</div>
-    <h1>${title()}</h1>
-    <div class="meta"><span>${band(cfg)} (${num(cfg.f2 / cfg.f1)}:1)</span><span>centre ${fmtF(d.f0, 4)}</span><span>Z₀ ${num(cfg.z0)} Ω</span><span>${d.lumped ? nParts + ' parts' : cfg.tech === 'ms' ? `εr ${cfg.sub.er}, h ${cfg.sub.h} mm` : `εr ${cfg.sub.er}, b ${cfg.sub.b} mm`}</span></div>
+<section class="card">
+  <div class="head">
+    <div><h1>${title()}</h1><div class="meta">${meta.map(m => `<span>${m}</span>`).join('')}</div></div>
+    ${status}
   </div>
-  ${stamp}
-</header>
-<p class="lead">Across your band this design gives an input match of ${dBs(sum.use.s11)} dB or better, isolation of ${dBs(sum.use.iso)} dB or better, and ${sum.use.ilMin.toFixed(2)}–${sum.use.ilMax.toFixed(2)} dB to each output. A perfect split is 3.01 dB.</p>
-${nts.length ? `<section class="sec"><h2>Read this first</h2><ul class="notes">${nts.map(n => `<li class="${n.lvl}">${ICON[n.lvl]}<div>${n.html}</div></li>`).join('')}</ul></section>` : ''}
-<section class="sec">
-  <h2>Schematic and ${d.lumped ? 'parts' : 'dimensions'} <span class="tools"><button type="button" class="btn" id="copy">Copy list</button></span></h2>
-  <div class="two-col"><div class="schem scroll">${schematic()}</div><div>${partsTable()}</div></div>
+  <div class="tiles">${tiles.map(t => `<div class="tile"><span class="k">${t[0]}</span><span class="v">${t[1]}<small>${t[2]}</small></span><span class="t">${t[3]}</span></div>`).join('')}</div>
+  ${alerts.length ? `<ul class="alerts">${alerts.map(n => `<li class="${n.lvl}">${ICON[n.lvl]}<div>${n.html}</div></li>`).join('')}</ul>` : ''}
 </section>
-<section class="sec">
-  <h2>Performance</h2>
-  <p class="sub">Simulated response of the design in the highlighted column. The shaded strip is your band. Lower is better for the match and isolation curves.</p>
-  <div class="legend">${names.map((n, i) => `<span><i class="c${i + 1}"></i>${n}</span>`).join('')}</div>
-  <div class="chart" id="ch-main"></div>
-  <div class="chart-opts"><label class="check"><input type="checkbox" id="ovl" ${overlay ? 'checked' : ''}><span>Also draw the ${ghostName} (dashed)</span></label></div>
-  <p class="sub" style="margin:14px 0 6px">The split, zoomed in. ${wilk ? 'Both outputs follow the same curve.' : 'The two curves should sit on top of each other near 3 dB.'}</p>
-  <div class="chart" id="ch-zoom"></div>
-  <div style="margin-top:16px">${perfTable()}</div>
-</section>
-<section class="sec">
-  <h2>If you build 200 of them</h2>
-  <div class="yield"><div class="big">${Math.round(100 * mc.yield)}<small>%</small></div>
-  <div><p><b>${Math.round(mc.yield * mc.runs)} of ${mc.runs} simulated builds meet the ${spec.rl} dB target</b> when every part is picked at random inside its tolerance (${tolText}).</p>
-  <p class="sub" style="margin:6px 0 0">19 builds in 20 are at least this good: input match ${dBs(mc.p95.s11)} dB, isolation ${dBs(mc.p95.iso)} dB, loss to an output ${mc.p95.ilMax.toFixed(2)} dB, output imbalance ${mc.p95.imb.toFixed(2)} dB${wilk ? '' : `, phase error ${mc.p95.phErr.toFixed(1)}°`}. Change the tolerances under “Parts and tolerances”.</p></div></div>
-</section>
-<section class="sec">
-  <h2>How each number was found</h2>
-  <ol class="steps">${steps()}</ol>
-</section>
-<section class="sec">
-  <h2>Limits and sources</h2>
-  <div class="cols fine">
-    <div><h3>Not modelled</h3><ul>
-      <li>Pad, via and track parasitics, and the connector launch.</li>
-      <li>Inductor and capacitor self-resonance. Q is treated as constant with frequency.</li>
-      <li>Microstrip T-junctions, bends and coupling between neighbouring lines.</li>
-      <li>Stripline uses one centred track between two grounds.</li>
-    </ul><p style="margin-top:8px">Treat the result as a strong first design. Check it in Qucs-S or an EM simulator before you order boards.</p></div>
-    <div><h3>Checked against</h3><ul>
-      <li>Cohn’s two-section table: 1.2197 and 1.6398 × Z₀, resistors 1.9602 and 4.8204 × Z₀.</li>
-      <li>Pozar’s 50 Ω microstrip example (εr 2.2, h 1.27 mm): 3.91 mm.</li>
-      <li>Pozar’s 50 Ω stripline example (εr 2.2, b 3.2 mm): 2.66 mm.</li>
-      <li>Steer’s 400 MHz lumped Wilkinson: 28.13 nH, 5.627 pF, 100 Ω.</li>
-    </ul></div>
-    <div><h3>Sources</h3><ul>
-      <li>S. B. Cohn, “A Class of Broadband Three-Port TEM-Mode Hybrids”, IEEE Trans. MTT, 1968.</li>
-      <li>D. M. Pozar, <i>Microwave Engineering</i>, 4th ed.</li>
-      <li>Hammerstad and Jensen (1980) and Kirschning and Jansen (1982), as given in the <a href="https://qucs.sourceforge.net/tech/node75.html">Qucs technical papers</a>.</li>
-      <li>M. Steer, <a href="https://eng.libretexts.org/Bookshelves/Electrical_Engineering/Electronics/Fundamentals_of_Microwave_and_RF_Design_(Steer)/09:_Passive_Components/9.10:_Wilkinson_Combiner_and_Divider">Wilkinson combiner and divider</a>.</li>
-      <li><a href="https://www.microwaves101.com/encyclopedias/multistage-wilkinsons">Microwaves101, multistage Wilkinsons</a>.</li>
-    </ul></div>
+<section class="card">
+  <div class="tabs" role="tablist">${TABS.map(([k, n]) => `<button type="button" role="tab" id="tab-${k}" aria-controls="pane-${k}" aria-selected="${tab === k}">${n}</button>`).join('')}</div>
+
+  <div class="panel-body" id="pane-design" role="tabpanel" ${tab === 'design' ? '' : 'hidden'}>
+    <div class="blk"><h3><span class="grow">Schematic</span><button type="button" class="btn" id="copy">Copy ${d.lumped ? 'parts' : 'dimensions'} list</button></h3>
+      <div class="schem scroll">${schematic()}</div></div>
+    <div class="blk"><h3><span class="grow">${d.lumped ? 'Parts to buy' : 'Track sizes'}</span>${d.lumped ? `<label class="check"><input type="checkbox" id="showall" ${showAll ? 'checked' : ''}><span>Compare with formula values</span></label>` : ''}</h3>${partsTable()}</div>
+    ${tips.length ? `<div class="blk"><h3>Good to know</h3><ul class="goodtoknow">${tips.map(n => `<li>${n.html}</li>`).join('')}</ul></div>` : ''}
+  </div>
+
+  <div class="panel-body" id="pane-perf" role="tabpanel" ${tab === 'perf' ? '' : 'hidden'}>
+    <div class="blk"><h3>Match and isolation</h3><p class="sub">Lower is better. Every curve should stay under the dashed target line inside the shaded band.</p>
+      <div class="legend">${names.map((n, i) => `<span><i class="c${i + 1}"></i>${n}</span>`).join('')}</div>
+      <div class="chart" id="ch-main"></div></div>
+    <div class="blk"><h3>Power split</h3><p class="sub">${wilk ? 'Power reaching each output. Both outputs follow the same curve; 3.01 dB is a perfect split.' : 'The two outputs should sit on top of each other near 3 dB.'}</p>
+      <div class="legend">${splitNames.map((n, i) => `<span><i class="c${i + 1}"></i>${n}</span>`).join('')}</div>
+      <div class="chart" id="ch-zoom"></div>
+      <label class="check" style="margin-top:8px"><input type="checkbox" id="ovl" ${overlay ? 'checked' : ''}><span>Also show the ${ghostName} as dashed lines</span></label></div>
+    <div class="blk"><h3>Worst values across ${band(cfg)}</h3>${perfTable()}</div>
+  </div>
+
+  <div class="panel-body" id="pane-tol" role="tabpanel" ${tab === 'tol' ? '' : 'hidden'}>
+    <div class="blk"><div class="yield"><div class="big">${Math.round(100 * mc.yield)}<small>%</small></div>
+      <div><p><b>${Math.round(mc.yield * mc.runs)} of ${mc.runs} simulated builds meet your ${spec.rl} dB target</b> when every part is picked at random inside its tolerance (${tolText}).</p></div></div></div>
+    <div class="blk"><h3>19 builds in 20 are at least this good</h3>
+      <div class="scroll"><table><tbody>
+        <tr><td>Input match</td><td class="n">${dBs(mc.p95.s11)} dB</td></tr>
+        <tr><td>Isolation</td><td class="n">${dBs(mc.p95.iso)} dB</td></tr>
+        <tr><td>Loss to an output</td><td class="n">${mc.p95.ilMax.toFixed(2)} dB</td></tr>
+        <tr><td>Output imbalance</td><td class="n">${mc.p95.imb.toFixed(2)} dB</td></tr>
+        ${wilk ? '' : `<tr><td>Phase error</td><td class="n">${mc.p95.phErr.toFixed(1)}°</td></tr>`}
+      </tbody></table></div>
+      <p class="note">Change the tolerances under “Parts and tolerances” in the inputs.</p></div>
+  </div>
+
+  <div class="panel-body" id="pane-how" role="tabpanel" ${tab === 'how' ? '' : 'hidden'}>
+    <ol class="steps">${steps()}</ol>
+  </div>
+
+  <div class="panel-body" id="pane-src" role="tabpanel" ${tab === 'src' ? '' : 'hidden'}>
+    <div class="cols fine">
+      <div><h3>Not modelled</h3><ul>
+        <li>Pad, via and track parasitics, and the connector launch.</li>
+        <li>Inductor and capacitor self-resonance. Q is treated as constant with frequency.</li>
+        <li>Microstrip T-junctions, bends and coupling between neighbouring lines.</li>
+        <li>Stripline uses one centred track between two grounds.</li>
+      </ul><p style="margin-top:8px">Treat the result as a strong first design. Check it in Qucs-S or an EM simulator before you order boards.</p></div>
+      <div><h3>Checked against</h3><ul>
+        <li>Cohn’s two-section table: 1.2197 and 1.6398 × Z₀, resistors 1.9602 and 4.8204 × Z₀.</li>
+        <li>Pozar’s 50 Ω microstrip example (εr 2.2, h 1.27 mm): 3.91 mm.</li>
+        <li>Pozar’s 50 Ω stripline example (εr 2.2, b 3.2 mm): 2.66 mm.</li>
+        <li>Steer’s 400 MHz lumped Wilkinson: 28.13 nH, 5.627 pF, 100 Ω.</li>
+        <li>The three-branch coupler closed form at f₀.</li>
+      </ul></div>
+      <div><h3>Sources</h3><ul>
+        <li>S. B. Cohn, “A Class of Broadband Three-Port TEM-Mode Hybrids”, IEEE Trans. MTT, 1968.</li>
+        <li>D. M. Pozar, <i>Microwave Engineering</i>, 4th ed.</li>
+        <li>Hammerstad and Jensen (1980) and Kirschning and Jansen (1982), as given in the <a href="https://qucs.sourceforge.net/tech/node75.html">Qucs technical papers</a>.</li>
+        <li>M. Steer, <a href="https://eng.libretexts.org/Bookshelves/Electrical_Engineering/Electronics/Fundamentals_of_Microwave_and_RF_Design_(Steer)/09:_Passive_Components/9.10:_Wilkinson_Combiner_and_Divider">Wilkinson combiner and divider</a>.</li>
+        <li><a href="https://www.microwaves101.com/encyclopedias/multistage-wilkinsons">Microwaves101, multistage Wilkinsons</a>.</li>
+      </ul></div>
+    </div>
   </div>
 </section>`;
     // charts
     const sw = st.sw, mk = (src, ghost) => keys.map((k, i) => ({ cls: 'c' + (i + 1), name: names[i].replace(/ \(.*/, ''), data: src[k], ghost }));
-    const zoomKeys = wilk ? [2] : [2, 3], zs = (src, ghost) => zoomKeys.map(i => ({ cls: 'c' + (i + 1), name: names[i].replace(/ \(.*/, ''), data: src[keys[i]], ghost }));
-    let lo = -3.5; zoomKeys.forEach(i => sw.use[keys[i]].forEach((v, j) => { if (st.freqs[j] >= cfg.f1 && st.freqs[j] <= cfg.f2) lo = Math.min(lo, v); }));
+    const zs = (src, ghost) => splitKeys.map((k, i) => ({ cls: 'c' + (i + 1), name: splitNames[i].replace(/ \(.*/, ''), data: src[k], ghost }));
+    let lo = -3.5; splitKeys.forEach(k => sw.use[k].forEach((v, j) => { if (st.freqs[j] >= cfg.f1 && st.freqs[j] <= cfg.f2) lo = Math.min(lo, v); }));
     const zy0 = Math.max(-12, Math.floor(lo - 0.6)), zstep = (-2 - zy0) > 5 ? 2 : 1;
     charts.length = 0;
-    charts.push({ id: 'ch-main', h: 320, freqs: st.freqs, band: [cfg.f1, cfg.f2], y0: -40, y1: 0, step: 10, spec: -spec.rl, dec: 1, title: 'Match, isolation and split against frequency, in dB', series: (overlay ? mk(sw.formula, 1) : []).concat(mk(sw.use)) });
-    charts.push({ id: 'ch-zoom', h: 190, freqs: st.freqs, band: [cfg.f1, cfg.f2], y0: zy0, y1: -2, step: zstep, spec: null, dec: 2, title: 'Power to each output against frequency, zoomed, in dB', series: (overlay ? zs(sw.formula, 1) : []).concat(zs(sw.use)) });
-    charts.forEach(drawChart);
+    charts.push({ id: 'ch-main', h: 300, freqs: st.freqs, band: [cfg.f1, cfg.f2], y0: -40, y1: 0, step: 10, spec: -spec.rl, dec: 1, title: 'Match and isolation against frequency, in dB', series: (overlay ? mk(sw.formula, 1) : []).concat(mk(sw.use)) });
+    charts.push({ id: 'ch-zoom', h: 200, freqs: st.freqs, band: [cfg.f1, cfg.f2], y0: zy0, y1: -2, step: zstep, spec: null, dec: 2, title: 'Power to each output against frequency, in dB', series: (overlay ? zs(sw.formula, 1) : []).concat(zs(sw.use)) });
+    if (tab === 'perf')     charts.forEach(drawChart);
     $('ovl').addEventListener('change', e => { overlay = e.target.checked; render(); });
+    const sa = $('showall'); if (sa) sa.addEventListener('change', e => { showAll = e.target.checked; render(); });
+    sheet.querySelectorAll('.tabs button').forEach(bt => bt.addEventListener('click', () => {
+      tab = bt.id.slice(4);
+      sheet.querySelectorAll('.tabs button').forEach(x => x.setAttribute('aria-selected', x === bt));
+      sheet.querySelectorAll('[role=tabpanel]').forEach(p => { p.hidden = p.id !== 'pane-' + tab; });
+      if (tab === 'perf') charts.forEach(drawChart);
+    }));
     $('copy').addEventListener('click', e => {
       const txt = `${title()} — ${TECH[cfg.tech]}, ${band(cfg)}, Z0 ${num(cfg.z0)} ohm\n` + d.params.map((p, i) => p.kind === 'Z'
         ? `${p.des}  x${p.count}  ${num(st.phys[i].Z, 4)} ohm  W ${st.phys[i].W.toFixed(3)} mm  quarter-wave ${fmtLen(st.phys[i].lamG / 4 * 1000)}  (${p.role})`
