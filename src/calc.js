@@ -83,6 +83,25 @@
     return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Cross-section of a ${TYPES[s.kind][0].toLowerCase()}"><defs><marker id="ar" viewBox="0 0 8 8" refX="4" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,1 L7,4 L0,7 z" fill="var(--accent)"/></marker></defs>${g}</svg>`;
   }
 
+
+  /* ---------- small even/odd explainer with two cross-section pictures ---------- */
+  function eoPic(odd) {
+    const tr = (x, sgn) => `<rect x="${x}" y="30" width="34" height="7" rx="1" fill="var(--cu)"/><text x="${x + 17}" y="25" text-anchor="middle" class="sg">${sgn}</text>`;
+    // field lines: even = each track to ground, pushed outward; odd = straight across the gap
+    const fl = odd
+      ? `<path d="M58 33 L82 33" /><path d="M56 36 Q70 46 84 36" /><path d="M56 30 Q70 20 84 30" />`
+      : `<path d="M30 37 Q22 50 18 62" /><path d="M41 37 Q41 50 41 62" /><path d="M110 37 Q118 50 122 62" /><path d="M99 37 Q99 50 99 62" />`;
+    return `<svg viewBox="0 0 140 70" aria-hidden="true"><rect x="6" y="37" width="128" height="25" fill="var(--board)"/><rect x="6" y="62" width="128" height="4" fill="var(--cu)"/>
+      <g fill="none" stroke="var(--accent)" stroke-width="1.4" stroke-dasharray="3 2">${fl}</g>${tr(24, '+')}${tr(82, odd ? '−' : '+')}</svg>`;
+  }
+  const eoBox = () => `<div class="eo">
+    <div class="eo-c"><div class="eo-h"><b>Z even</b><span>the bigger number</span></div>${eoPic(false)}
+      <p>Both tracks carry the <b>same</b> signal (+ and +). Their fields push away from each other and go down to ground, so each track sees less capacitance → <b>higher impedance</b>.</p></div>
+    <div class="eo-c"><div class="eo-h"><b>Z odd</b><span>the smaller number</span></div>${eoPic(true)}
+      <p>The tracks carry <b>opposite</b> signals (+ and −). The field jumps across the gap, which adds capacitance → <b>lower impedance</b>.</p></div>
+    <p class="eo-f">Smaller gap → Z even goes up, Z odd goes down → stronger coupling. Far-apart tracks: both equal the single-track Z₀ (no coupling). A real signal on one track is a mix of both modes.</p>
+  </div>`;
+
   /* ---------- form <-> state ---------- */
   const NUMS = ['er', 'tand', 'h', 't', 'f', 'rho', 'rough', 'wmin', 'W', 'S', 'L'];
   function toForm() {
@@ -95,8 +114,8 @@
     tgtForm();
   }
   function tgtForm() {
-    const f = (id, lab, v) => `<label class="mini">${lab}<input type="number" id="l-${id}" step="any" min="0" value="${v}"></label>`;
-    $('l-tgt').innerHTML = (cpl() ? f('Ze', 'Z even, Ω', s.Ze) + f('Zo', 'Z odd, Ω', s.Zo) : f('Z0', 'Z₀, Ω', s.Z0)) + f('deg', 'Electrical length, °', s.deg);
+    const f = (id, lab, v) => `<label class="mini"><span>${lab}</span><input type="number" id="l-${id}" step="any" min="0" value="${v}"></label>`;
+    $('l-tgt').innerHTML = (cpl() ? f('Ze', 'Z even, Ω <small>(bigger)</small>', s.Ze) + f('Zo', 'Z odd, Ω <small>(smaller)</small>', s.Zo) : f('Z0', 'Z₀, Ω', s.Z0)) + f('deg', 'Electrical length, °', s.deg);
     $('l-cplbox').innerHTML = cpl() ? `<div class="lc-cpl"><b>Start from the coupling you want</b>
       <div class="row lc-in">
         <label class="mini">Coupling, dB<input type="number" id="l-cdb" step="any" min="0.5" value="${s.cdb}"></label>
@@ -123,7 +142,7 @@
     if (s.W < s.wmin) warn.push(`W (${s.W} mm) is narrower than your fab minimum (${s.wmin} mm).`);
     if (cpl() && s.S < s.wmin) warn.push(`The gap S (${s.S} mm) is smaller than your fab minimum (${s.wmin} mm).`);
     if (cpl()) {
-      $('l-big').innerHTML = `<div class="lc-z"><span>Z even</span><b>${fix(r.Ze, 2)}</b><small>Ω</small></div><div class="lc-z"><span>Z odd</span><b>${fix(r.Zo, 2)}</b><small>Ω</small></div><div class="lc-z"><span>Coupling</span><b>${fix(r.CdB, 2)}</b><small>dB</small></div>`;
+      $('l-big').innerHTML = `<div class="lc-z"><span>Z even</span><b>${fix(r.Ze, 2)}</b><small>Ω</small></div><div class="lc-z"><span>Z odd</span><b>${fix(r.Zo, 2)}</b><small>Ω</small></div><div class="lc-z"><span>Coupling</span><b>${fix(r.CdB, 2)}</b><small>dB</small></div>` + eoBox();
       $('l-res').innerHTML = `<div class="scroll"><table><thead><tr><th></th><th class="n">Even mode</th><th class="n">Odd mode</th><th></th></tr></thead><tbody>
         ${row2('Impedance', fix(r.Ze, 3), fix(r.Zo, 3), 'Ω', 'Both tracks driven the same way (even) or opposite (odd)')}
         ${row2('Effective εr', fix(r.eeE, 4), fix(r.eeO, 4), '')}
@@ -161,7 +180,6 @@
     const li = [];
     warn.forEach(w => li.push(`<li class="crit">${w}</li>`));
     if (cpl()) {
-      li.push(`<li><b>Even and odd, in plain words.</b> Drive both tracks with the same signal and they push their fields away from each other: that is the even mode, with the higher impedance. Drive them opposite and the field jumps across the gap: the odd mode, lower impedance. The bigger the difference, the stronger the coupling. A smaller gap makes the difference bigger.</li>`);
       if (s.kind === 'cms') li.push(`<li><b>Microstrip modes travel at different speeds</b> (εeff ${fix(r.eeE, 2)} even and ${fix(r.eeO, 2)} odd), because the odd mode has more of its field in the air. That spoils the isolation (directivity) of a microstrip coupler. Stripline does not have this problem: both modes travel at the same speed.</li>`);
       // tandem explanation with real numbers for this board
       const p = board(), z = s.z0sys, t3 = TL.fromCoupling(3.01, z), t8 = TL.fromCoupling(8.34, z);
