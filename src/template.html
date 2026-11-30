@@ -15,7 +15,7 @@
   --bg: #f5f6f7; --surface: #ffffff; --sunk: #f1f3f4; --ink: #16191d; --ink-2: #4a525b; --ink-3: #6e7680;
   --rule: #e2e5e8; --rule-2: #cfd4d9; --accent: #0b6e57; --accent-soft: #e5f1ed; --accent-ink: #ffffff;
   --good: #18803a; --good-soft: #e6f4ea; --bad: #c0392b; --bad-soft: #fbeae8; --warn: #a86a00; --warn-soft: #fbf1df;
-  --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a;
+  --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --cu: #b8732f; --cu-2: #d49a5c; --res: #2b2f33; --board: #e9efe3;
   --f-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
   --f-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
   color-scheme: light;
@@ -25,7 +25,7 @@
     --bg: #111315; --surface: #181b1e; --sunk: #1e2226; --ink: #e9ebee; --ink-2: #b2b9c1; --ink-3: #8a929b;
     --rule: #2a2f34; --rule-2: #3a4047; --accent: #4cc39e; --accent-soft: #163029; --accent-ink: #06261d;
     --good: #4cc276; --good-soft: #15301f; --bad: #f0776a; --bad-soft: #3a1c19; --warn: #e0a53a; --warn-soft: #33270f;
-    --s1: #3987e5; --s2: #d95926; --s3: #199e70;
+    --s1: #3987e5; --s2: #d95926; --s3: #199e70; --cu: #d08a45; --cu-2: #a8743f; --res: #e9ebee; --board: #1b2420;
     color-scheme: dark;
   }
 }
@@ -33,7 +33,7 @@
   --bg: #111315; --surface: #181b1e; --sunk: #1e2226; --ink: #e9ebee; --ink-2: #b2b9c1; --ink-3: #8a929b;
   --rule: #2a2f34; --rule-2: #3a4047; --accent: #4cc39e; --accent-soft: #163029; --accent-ink: #06261d;
   --good: #4cc276; --good-soft: #15301f; --bad: #f0776a; --bad-soft: #3a1c19; --warn: #e0a53a; --warn-soft: #33270f;
-  --s1: #3987e5; --s2: #d95926; --s3: #199e70;
+  --s1: #3987e5; --s2: #d95926; --s3: #199e70; --cu: #d08a45; --cu-2: #a8743f; --res: #e9ebee; --board: #1b2420;
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
@@ -165,6 +165,10 @@ td.dim { color: var(--ink-3); }
 .schem text { font: 600 12px var(--f-mono); fill: var(--ink); }
 .schem text.p { font: 600 12px var(--f-body); fill: var(--ink-2); }
 .schem text.q { font: 500 11.5px var(--f-mono); fill: var(--ink-3); }
+.board { background: var(--board); border-radius: 8px; padding: 6px; }
+.board svg { display: block; width: 100%; height: auto; max-height: 560px; }
+.board text { font-family: var(--f-mono); fill: var(--ink-2); }
+.board text.lp { font-family: var(--f-body); font-weight: 600; fill: var(--ink); }
 .two-col { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 
 .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; color: var(--ink-2); margin-bottom: 4px; }

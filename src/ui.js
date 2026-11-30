@@ -411,6 +411,106 @@ ${diag}
     setTimeout(chunk, 30);
   }
 
+
+  /* ---------- board layout preview (to scale, millimetres) ---------- */
+  // Centrelines are drawn as thick strokes whose width is the real track width.
+  // Each quarter-wave keeps its real centreline length; folds are only there to make it fit.
+  function boardLayout() {
+    const { d, cfg } = st, ph = st.phys, sub = cfg.sub, z0 = cfg.z0;
+    const w50 = (cfg.tech === 'ms' ? RF.msSynth(z0, sub.h, sub.t, sub.er) : RF.slSynth(z0, sub.b, sub.t, sub.er)).W;
+    const byDes = des => d.params.findIndex(p => p.des === des);
+    const line = i => ({ i, W: ph[i].W, L: ph[i].lamG / 4 * 1000 * (d.params[i].theta === 540 ? 1 : d.params[i].theta / 90), Z: ph[i].Z, des: d.params[i].des });
+    const tr = [], arcs = [], res = [], ports = [], refs = [];
+    const add = (pts, ln, kind) => tr.push({ pts, W: ln.W, des: ln.des, Z: ln.Z, L: ln.L, kind: kind || 'line' });
+    const feed = (pts, name) => { tr.push({ pts, W: w50, des: 'feed', Z: z0, kind: 'feed' }); const e = pts[pts.length - 1]; ports.push({ x: e[0], y: e[1], name }); };
+    const FEED = 6;
+    // arc from P to Q with centreline length L, bulging towards normal n (points sampled for a polyline)
+    const arc = (P, Q, L, n) => {
+      const c = Math.hypot(Q[0] - P[0], Q[1] - P[1]); if (L <= c * 1.0005) return [P, Q];
+      let lo = 1e-6, hi = 2 * Math.PI - 1e-6;                 // L/c = θ / (2·sin(θ/2)) grows with θ
+      for (let k = 0; k < 60; k++) { const m = (lo + hi) / 2; if (m / (2 * Math.sin(m / 2)) < L / c) lo = m; else hi = m; }
+      const th = (lo + hi) / 2, R = c / (2 * Math.sin(th / 2)), M = [(P[0] + Q[0]) / 2, (P[1] + Q[1]) / 2];
+      const C = [M[0] - n[0] * R * Math.cos(th / 2), M[1] - n[1] * R * Math.cos(th / 2)];
+      const a0 = Math.atan2(P[1] - C[1], P[0] - C[0]);
+      const pt = t => [C[0] + R * Math.cos(t), C[1] + R * Math.sin(t)];
+      const mid = pt(a0 + th / 2), dir = ((mid[0] - M[0]) * n[0] + (mid[1] - M[1]) * n[1]) > 0 ? 1 : -1;
+      return Array.from({ length: 49 }, (_, k) => pt(a0 + dir * th * k / 48));
+    };
+    if (d.circuit === 'wilkinson') {
+      const N = d.N, sec = [];
+      for (let k = 0; k < N; k++) {
+        const pick = br => d.wlab ? line(byDes(d.wlab.L[br][k])) : line(d.params.findIndex(p => p.des === 'TL' + (k + 1)));
+        sec.push([pick(0), pick(1)]);
+      }
+      const maxW = Math.max(...sec.flat().map(l => l.W));
+      const g = Math.max(1.6, maxW + 0.8);                      // gap between the arm ends, where the resistor sits
+      feed([[0, 0], [-FEED, 0]], 'Input');
+      tr.push({ pts: [[0, -g / 2], [0, g / 2]], W: w50, des: 'junction', Z: z0, kind: 'feed' });
+      let x = 0, maxBulge = 0;
+      sec.forEach(([a, b], k) => {
+        const D = 2 * Math.min(a.L, b.L) / Math.PI;           // the shorter arm is a half circle; the longer one bulges more
+        [[a, -1], [b, 1]].forEach(([ln, s]) => {
+          const pts = arc([x, s * g / 2], [x + D, s * g / 2], ln.L, [0, s]); add(pts, ln);
+          const top = pts.reduce((m, p) => Math.abs(p[1]) > Math.abs(m[1]) ? p : m, pts[0]); maxBulge = Math.max(maxBulge, Math.abs(top[1]));
+          refs.push({ x: top[0], y: top[1] + s * (ln.W / 2 + 1.4), t: ln.des });
+        });
+        x += D;
+        const hasR = d.rAfter ? d.rAfter[k] : true;
+        if (hasR) { const ri = d.params.findIndex(p => p.kind === 'R' && p.des === 'R' + (k + 1)); res.push({ x, y: 0, len: g, des: 'R' + (k + 1), v: ri >= 0 ? st.use[ri] : null }); }
+      });
+      const off = maxW / 2 + w50 / 2 + 1.5, fan = Math.max(maxBulge * 0.6, g / 2 + 3 * w50);
+      [-1, 1].forEach((s, i) => feed([[x, s * g / 2], [x + off, s * g / 2], [x + off, s * fan], [x + off + FEED, s * fan]], 'Output ' + (i + 1)));
+    } else if (d.circuit === 'branchline') {
+      const N = d.N, Gs = Math.ceil(N / 2), gs = k => Math.min(k, N - 1 - k), gb = j => Math.min(j, N - j);
+      const ser = k => line(byDes('TL' + (gs(k) + 1))), br = j => line(byDes('TL' + (Gs + gb(j) + 1)));
+      const xs = [0]; for (let k = 0; k < N; k++) xs.push(xs[k] + ser(k).L);
+      const span = Math.max(...Array.from({ length: N + 1 }, (_, j) => br(j).L));
+      for (let k = 0; k < N; k++) { const l = ser(k); add([[xs[k], 0], [xs[k + 1], 0]], l); add([[xs[k], span], [xs[k + 1], span]], l); refs.push({ x: (xs[k] + xs[k + 1]) / 2, y: -l.W / 2 - 1.4, t: l.des }); }
+      for (let j = 0; j <= N; j++) { const l = br(j); add([[xs[j], 0], [xs[j], span]], l); refs.push({ x: xs[j] + l.W / 2 + 1.2, y: span / 2, t: l.des, a: 'start' }); }
+      feed([[0, 0], [-FEED, 0]], '1 Input'); feed([[xs[N], 0], [xs[N] + FEED, 0]], '2 Through'); feed([[xs[N], span], [xs[N] + FEED, span]], '3 Coupled'); feed([[0, span], [-FEED, span]], '4 Isolated');
+      st.layoutNote = Math.max(...Array.from({ length: N + 1 }, (_, j) => span - br(j).L)) > 0.05 ? `The branches have slightly different quarter-wave lengths (up to ${(Math.max(...Array.from({ length: N + 1 }, (_, j) => span - br(j).L))).toFixed(2)} mm shorter than the gap drawn here). On the real board, trim them with the junction reference planes or a small bend.` : '';
+    } else {
+      const P = d.params.map((p, i) => [p, i]).filter(([p]) => p.kind === 'Z');
+      let arms;   // ring order 2 → 1 → 3 → 4 → (3λ/4) → 2
+      if (P.length === 1) { const l = line(P[0][1]), q = l.L; arms = [[q, l], [q, l], [q, l], [3 * q, l]]; }
+      else { const A = line(byDes('TL1')), B = line(byDes('TL2')), C3 = line(byDes('TL3')); arms = [[A.L, A], [B.L, B], [A.L, A], [C3.L, C3]]; }
+      const Ctot = arms.reduce((a, [L]) => a + L, 0), R = Ctot / (2 * Math.PI);
+      let ang = -Math.PI / 2 - arms[0][0] / R;                 // port 2 sits so that port 1 (sum) is at the top
+      const names = ['2 Output A', '1 Sum Σ', '3 Output B', '4 Diff Δ'];
+      arms.forEach(([L, l], k) => {
+        const a0 = ang, a1 = ang + L / R; arcs.push({ R, a0, a1, W: l.W, des: l.des, Z: l.Z, L });
+        const am = (a0 + a1) / 2; refs.push({ x: (R - l.W / 2 - 2) * Math.cos(am), y: (R - l.W / 2 - 2) * Math.sin(am), t: l.des });
+        const pa = a0, px = R * Math.cos(pa), py = R * Math.sin(pa);
+        feed([[px, py], [(R + FEED) * Math.cos(pa), (R + FEED) * Math.sin(pa)]], names[k]);
+        ang = a1;
+      });
+    }
+    // bounds
+    const pts = []; tr.forEach(t => t.pts.forEach(p => pts.push([p[0], p[1], t.W / 2])));
+    arcs.forEach(a => { for (let k = 0; k <= 24; k++) { const t = a.a0 + (a.a1 - a.a0) * k / 24; pts.push([a.R * Math.cos(t), a.R * Math.sin(t), a.W / 2]); } });
+    const x0 = Math.min(...pts.map(p => p[0] - p[2])), x1 = Math.max(...pts.map(p => p[0] + p[2])), y0 = Math.min(...pts.map(p => p[1] - p[2])), y1 = Math.max(...pts.map(p => p[1] + p[2]));
+    return { tr, arcs, res, ports, refs, w50, box: [x0, y0, x1, y1] };
+  }
+  function layoutSvg() {
+    const Lo = boardLayout(), [x0, y0, x1, y1] = Lo.box, wmin = st.cfg.sub.wmin;
+    const span = Math.max(x1 - x0, y1 - y0), fs = Math.max(1.1, span / 48), pad = fs * 6;
+    const vb = [x0 - pad, y0 - pad, x1 - x0 + 2 * pad, y1 - y0 + 2 * pad + fs * 4];
+    const col = t => t.kind === 'feed' ? 'var(--cu-2)' : t.W < wmin ? 'var(--bad)' : 'var(--cu)';
+    const tip = t => t.kind === 'feed' ? `${t.des === 'junction' ? 'Junction' : 'Feed line'}: ${num(t.Z)} Ω, ${t.W.toFixed(3)} mm wide` : `${t.des}: ${num(t.Z, 4)} Ω, ${t.W.toFixed(3)} mm wide, ${t.L.toFixed(2)} mm long${t.W < wmin ? ' (narrower than your fab limit)' : ''}`;
+    let g = '';
+    Lo.tr.filter(t => t.kind === 'feed').concat(Lo.tr.filter(t => t.kind !== 'feed')).forEach(t => { g += `<polyline points="${t.pts.map(p => p.join(',')).join(' ')}" fill="none" stroke="${col(t)}" stroke-width="${t.W}" stroke-linejoin="miter" stroke-linecap="square"><title>${tip(t)}</title></polyline>`; });
+    Lo.arcs.forEach(a => { const p0 = [a.R * Math.cos(a.a0), a.R * Math.sin(a.a0)], p1 = [a.R * Math.cos(a.a1), a.R * Math.sin(a.a1)], big = (a.a1 - a.a0) > Math.PI ? 1 : 0;
+      g += `<path d="M${p0.join(',')} A${a.R},${a.R} 0 ${big} 1 ${p1.join(',')}" fill="none" stroke="${a.W < wmin ? 'var(--bad)' : 'var(--cu)'}" stroke-width="${a.W}"><title>${a.des}: ${num(a.Z, 4)} Ω, ${a.W.toFixed(3)} mm wide, ${a.L.toFixed(2)} mm along the ring</title></path>`; });
+    Lo.res.forEach(r => { g += `<rect x="${r.x - 0.4}" y="${-r.len / 2 - 0.15}" width="0.8" height="${r.len + 0.3}" fill="var(--res)" stroke="var(--ink)" stroke-width="${fs * 0.06}"><title>${r.des}${r.v ? ': ' + fmtR(r.v) : ''} (0603 chip across the gap)</title></rect><text x="${r.x + 1}" y="${fs * 0.35}" font-size="${fs}" class="lt">${r.des}</text>`; });
+    Lo.ports.forEach(p => { g += `<circle cx="${p.x}" cy="${p.y}" r="${fs * 0.45}" fill="var(--surface)" stroke="var(--ink)" stroke-width="${fs * 0.1}"/><text x="${p.x}" y="${p.y + (p.y > (y0 + y1) / 2 ? 1.9 * fs : -1.1 * fs)}" font-size="${fs}" text-anchor="middle" class="lp">${p.name}</text>`; });
+    Lo.refs.forEach(r => { g += `<text x="${r.x}" y="${r.y + fs * 0.35}" font-size="${fs * 0.9}" text-anchor="${r.a || 'middle'}" class="lt">${r.t}</text>`; });
+    // scale bar
+    const sb = [1, 2, 5, 10, 20, 50].find(v => v >= span / 6) || 50, sx = x0, sy = y1 + pad * 0.75 + fs;
+    g += `<line x1="${sx}" y1="${sy}" x2="${sx + sb}" y2="${sy}" stroke="var(--ink)" stroke-width="${fs * 0.15}"/><line x1="${sx}" y1="${sy - fs * 0.4}" x2="${sx}" y2="${sy + fs * 0.4}" stroke="var(--ink)" stroke-width="${fs * 0.12}"/><line x1="${sx + sb}" y1="${sy - fs * 0.4}" x2="${sx + sb}" y2="${sy + fs * 0.4}" stroke="var(--ink)" stroke-width="${fs * 0.12}"/><text x="${sx + sb + fs * 0.6}" y="${sy + fs * 0.35}" font-size="${fs}" class="lt">${sb} mm</text>`;
+    const narrow = Lo.tr.some(t => t.kind !== 'feed' && t.W < wmin) || Lo.arcs.some(a => a.W < wmin);
+    return { svg: `<svg viewBox="${vb.join(' ')}" role="img" aria-label="Board layout, to scale">${g}</svg>`, size: [x1 - x0, y1 - y0], w50: Lo.w50, narrow };
+  }
+
   /* ---------- schematic ---------- */
   function Sch() {
     const p = []; let W = 0, H = 0;
@@ -746,6 +846,10 @@ ${diag}
   <div class="panel-body" id="pane-design" role="tabpanel" ${tab === 'design' ? '' : 'hidden'}>
     <div class="blk"><h3><span class="grow">Schematic</span><button type="button" class="btn" id="copy">Copy ${d.lumped ? 'parts' : 'dimensions'} list</button></h3>
       <div class="schem scroll">${schematic()}</div></div>
+    ${d.lumped ? '' : (() => { st.layoutNote = ''; const L = layoutSvg(); return `<div class="blk"><h3>Board layout, to scale</h3>
+      <p class="sub">Top view of the copper${cfg.tech === 'sl' ? ' on the inner layer' : ''}, drawn from the real widths and lengths. Hover a track for its numbers. Copper area about <b>${L.size[0].toFixed(1)} × ${L.size[1].toFixed(1)} mm</b>, plus connectors. Feed lines are ${num(cfg.z0)} Ω (${L.w50.toFixed(2)} mm).${L.narrow ? ' <b style="color:var(--bad)">Red tracks are narrower than your fab limit.</b>' : ''}</p>
+      <div class="board">${L.svg}</div>
+      <p class="note">A preview, not a finished layout: folds are drawn square, ${d.circuit === 'wilkinson' ? 'the resistor is a 0603 chip across the gap, ' : ''}and junction and bend effects are not corrected. Mitre the corners and check the layout in an EM simulator before ordering.${st.layoutNote ? ' ' + st.layoutNote : ''}</p></div>`; })()}
     <div class="blk"><h3><span class="grow">${d.lumped ? 'Parts to buy' : 'Track sizes'}</span>${d.lumped ? `<label class="check"><input type="checkbox" id="showall" ${showAll ? 'checked' : ''}><span>Compare with formula values</span></label>` : ''}</h3>${partsTable()}</div>
     <div class="blk"><h3>Open it in Qucs-S</h3>
       <p class="sub">A ready-to-run schematic with every part, the ports, an S-parameter sweep and a plot. Made for Qucs-S 26. ${d.lumped ? 'Parts are ideal (no Q losses).' : cfg.tech === 'ms' ? '“Ideal lines” checks the design itself; “Real board” uses microstrip lines on your substrate.' : 'Stripline is exported as ideal lines.'}</p>
