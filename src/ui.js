@@ -184,6 +184,154 @@
     r.readAsText(file);
   }
 
+
+  /* ---------- Qucs-S export (format of Qucs-S 26.x .sch files) ---------- */
+  // Every part is placed on a grid. Each pin gets a short wire carrying the name of its net;
+  // wires with the same label are connected in Qucs-S, so no long wiring is needed.
+  // Ideal lines use TLIN, whose length is in air: a quarter-wave is c / (4·f0).
+  function qucsSch(kind) {
+    const { d, cfg } = st, f0 = d.f0, C0 = RF.C0, board = kind === 'board';
+    const net = board ? d.build(st.use, { real: true, phys: st.phys }) : d.build(st.use);
+    const q = v => parseFloat(v.toPrecision(6)), r10 = v => Math.round(v / 10) * 10;
+    const unit = (v, k) => k === 'L' ? (v < 1e-6 ? q(v * 1e9) + ' nH' : q(v * 1e6) + ' uH') : k === 'C' ? (v < 1e-9 ? q(v * 1e12) + ' pF' : q(v * 1e9) + ' nF') : q(v) + ' Ohm';
+    const portNames = d.circuit === 'wilkinson' ? ['IN', 'OUT1', 'OUT2'] : d.circuit === 'branchline' ? ['IN', 'THROUGH', 'COUPLED', 'ISOLATED'] : ['SUM', 'OUT_A', 'OUT_B', 'DIFF'];
+    const series = net.els.filter(e => e.a && e.b), shunts = net.els.filter(e => !e.a || !e.b);
+    const pos = {}, portDir = {}, shuntPref = {}, m = d.m || 1;
+    let loopEl = null, loopY = 0;
+    // 1. where the main nodes go
+    if (d.circuit === 'wilkinson') {
+      const N = d.N, S = d.lumped ? 160 : 220, x0 = 200, yt = 280, ym = 400, yb = 520;
+      pos[1] = [x0, ym]; portDir[1] = 'L'; shuntPref[1] = ['R', 'D'];
+      for (let br = 0; br < 2; br++) for (let k = 0; k < N; k++) for (let c = 0; c < m; c++) {
+        const n = 2 + br * N * m + k * m + c; pos[n] = [x0 + 80 + (k * m + c + 1) * S, br ? yb : yt]; shuntPref[n] = br ? ['D', 'U'] : ['U', 'D'];
+      }
+      d.ports.slice(1).forEach(n => { portDir[n] = 'R'; });
+    } else if (d.circuit === 'branchline') {
+      const N = d.N, S = d.lumped ? 150 * m : 220, V = d.lumped ? 150 * m : 220, x1 = 240, y1 = 280;
+      for (let j = 0; j <= N; j++) { pos[j + 1] = [x1 + j * S, y1]; pos[N + 2 + j] = [x1 + j * S, y1 + V]; shuntPref[j + 1] = ['U']; shuntPref[N + 2 + j] = ['D']; }
+      const [p1, p2, p3, p4] = d.ports; portDir[p1] = 'L'; portDir[p2] = 'R'; portDir[p3] = 'R'; portDir[p4] = 'L';
+    } else {
+      const A = d.lumped ? 150 * m : 220, y = 300, order = [2, 1, 3, 4];
+      order.forEach((n, i) => { pos[n] = [240 + i * A, y]; shuntPref[n] = ['U', 'D']; });
+      portDir[2] = 'L'; portDir[4] = 'R'; portDir[1] = 'D'; portDir[3] = 'D';
+      loopEl = series.find(e => (e.a === 4 && e.b === 2) || (e.a === 2 && e.b === 4)); loopY = y + 300;
+    }
+    // 2. nodes inside an arm (lumped cells): spread evenly along the chain between two placed nodes
+    const adj = {}; series.forEach(e => { if (e === loopEl) return; (adj[e.a] = adj[e.a] || []).push(e.b); (adj[e.b] = adj[e.b] || []).push(e.a); });
+    Object.keys(pos).map(Number).forEach(start => (adj[start] || []).forEach(nb => {
+      if (pos[nb]) return; const chain = [start, nb];
+      while (!pos[chain[chain.length - 1]]) { const cur = chain[chain.length - 1], nx = (adj[cur] || []).find(x => x !== chain[chain.length - 2]); if (nx == null) return; chain.push(nx); }
+      const A = pos[start], B = pos[chain[chain.length - 1]], L = chain.length - 1;
+      for (let i = 1; i < L; i++) { const n = chain[i]; pos[n] = [r10(A[0] + (B[0] - A[0]) * i / L), r10(A[1] + (B[1] - A[1]) * i / L)]; shuntPref[n] = A[0] === B[0] ? ['L', 'R'] : (A[1] > 400 ? ['D', 'U'] : ['U', 'D']); }
+    }));
+    // 3. drawing helpers
+    const comps = [], wires = [], cnt = { R: 0, L: 0, C: 0, TL: 0, MS: 0 }, used = {};
+    const DIR = { L: [-1, 0], R: [1, 0], U: [0, -1], D: [0, 1] };
+    const mark = (n, dir) => { (used[n] = used[n] || new Set()).add(dir); };
+    const dirTo = (A, B) => A[0] === B[0] ? (B[1] < A[1] ? 'U' : 'D') : (B[0] < A[0] ? 'L' : 'R');
+    const wire = (A, B, label) => { if (A[0] === B[0] && A[1] === B[1]) return; wires.push(`  <${A[0]} ${A[1]} ${B[0]} ${B[1]} "${label || ''}" ${label ? `${Math.min(A[0], B[0]) + 4} ${Math.min(A[1], B[1]) - 24} 0` : '0 0 0'} "">`); };
+    const gnd = (P, rot) => comps.push(`  <GND * 1 ${P[0]} ${P[1]} 0 0 0 ${rot}>`);
+    const part = (e, C, vertical) => {
+      const rot = vertical ? 1 : 0, x = C[0], y = C[1], tx = vertical ? 20 : -26, ty = vertical ? -26 : 15;
+      let l;
+      if (e.t === 'R') l = `<R R${++cnt.R} 1 ${x} ${y} ${tx} ${ty} 0 ${rot} "${unit(e.v, 'R')}" 1 "26.85" 0 "0.0" 0 "0.0" 0 "26.85" 0 "european" 0>`;
+      else if (e.t === 'L') l = `<L L${++cnt.L} 1 ${x} ${y} ${tx} ${ty} 0 ${rot} "${unit(e.v, 'L')}" 1 "" 0>`;
+      else if (e.t === 'C') l = `<C C${++cnt.C} 1 ${x} ${y} ${tx} ${ty} 0 ${rot} "${unit(e.v, 'C')}" 1 "" 0 "neutral" 0>`;
+      else if (board && e.m && cfg.tech === 'ms') l = `<MLIN MS${++cnt.MS} 1 ${x} ${y} ${tx} ${ty} 0 ${rot} "Subst1" 1 "${q(e.m.W)} mm" 1 "${q(e.len * 1e3)} mm" 1 "Hammerstad" 0 "Kirschning" 0 "26.85" 0 "DC" 0>`;
+      else l = `<TLIN Line${++cnt.TL} 1 ${x} ${y} ${tx} ${ty} 0 ${rot} "${q(e.z)} Ohm" 1 "${q(e.th0 / (2 * Math.PI) * C0 / f0 * 1e3)} mm" 1 "0 dB" 0 "26.85" 0>`;
+      comps.push('  ' + l);
+      return vertical ? [[x, y - 30], [x, y + 30]] : [[x - 30, y], [x + 30, y]];
+    };
+    // a two-terminal part between two aligned points: part in the middle, wires to each end
+    const between = (e, A, B) => {
+      const vert = A[0] === B[0], mid = [r10((A[0] + B[0]) / 2), r10((A[1] + B[1]) / 2)], [p, r] = part(e, mid, vert);
+      const forward = vert ? B[1] > A[1] : B[0] > A[0];
+      const [pa, pb] = forward ? [p, r] : [r, p];
+      wire(A, pa); wire(pb, B);
+    };
+    // 4. series parts
+    series.forEach(e => {
+      const A = pos[e.a], B = pos[e.b];
+      if (e === loopEl) {
+        const a1 = [A[0], loopY], b1 = [B[0], loopY];
+        wire(A, a1); between(e, a1, b1); wire(b1, B); mark(e.a, 'D'); mark(e.b, 'D'); return;
+      }
+      if (A[0] === B[0] || A[1] === B[1]) { between(e, A, B); mark(e.a, dirTo(A, B)); mark(e.b, dirTo(B, A)); return; }
+      const corner = [A[0], B[1]];             // go along the column first, then the row
+      wire(A, corner); between(e, corner, B); mark(e.a, dirTo(A, corner)); mark(e.b, dirTo(B, corner));
+    });
+    // 5. ports: Pac below the end of a stub, ground under it
+    net.ports.forEach((n, i) => {
+      const P = pos[n], dir = portDir[n], v = DIR[dir], Q = [P[0] + v[0] * 80, P[1] + v[1] * 80];
+      wire(P, Q, portNames[i]); mark(n, dir);
+      comps.push(`  <Pac P${i + 1} 1 ${Q[0]} ${Q[1] + 30} 18 -26 0 1 "${i + 1}" 1 "${q(cfg.z0)} Ohm" 1 "0 dBm" 0 "1 MHz" 0 "26.85" 0 "true" 0 "false" 0>`);
+      gnd([Q[0], Q[1] + 60], 0);
+    });
+    // 6. parts to ground: in a free direction from their node
+    shunts.forEach(e => {
+      const n = e.a || e.b, P = pos[n], tried = (shuntPref[n] || []).concat(['U', 'D', 'L', 'R']);
+      const dir = tried.find(t => !(used[n] && used[n].has(t))) || 'D'; mark(n, dir);
+      const v = DIR[dir], C = [P[0] + v[0] * 60, P[1] + v[1] * 60], [p, r] = part(e, C, v[0] === 0);
+      const near = (v[0] + v[1]) > 0 ? p : r, far = near === p ? r : p;
+      wire(P, near); gnd(far, dir === 'U' ? 2 : 0);
+    });
+    // 7. simulation, equations and plots below the circuit
+    const ys = Object.values(pos).map(p => p[1]), xs = Object.values(pos).map(p => p[0]);
+    const yb = r10(Math.max(...ys, loopY) + 220), xr = Math.max(...xs) + 200;
+    const fa = st.freqs[0], fb = st.freqs[st.freqs.length - 1], fq = v => v >= 1e9 ? q(v / 1e9) + ' GHz' : v >= 1e6 ? q(v / 1e6) + ' MHz' : q(v / 1e3) + ' kHz';
+    comps.push(`  <.SP SP1 1 200 ${yb} 0 54 0 0 "lin" 1 "${fq(fa)}" 1 "${fq(fb)}" 1 "301" 1 "no" 0 "1" 0 "2" 0 "no" 0 "no" 0>`);
+    if (board && cfg.tech === 'ms') comps.push(`  <SUBST Subst1 1 420 ${yb + 40} -30 24 0 0 "${cfg.sub.er}" 1 "${cfg.sub.h} mm" 1 "${q(cfg.sub.t * 1000)} um" 1 "${cfg.sub.tand}" 1 "0.0172e-6" 1 "0.15e-6" 1>`);
+    const np = net.ports.length, eqs = [];
+    for (let i = 1; i <= np; i++) eqs.push(`S${i}1_dB=dB(S[${i},1])`);
+    if (np === 3) eqs.push('S22_dB=dB(S[2,2])', 'S32_dB=dB(S[3,2])');
+    else eqs.push('Imbalance_dB=dB(S[2,1])-dB(S[3,1])');
+    eqs.push('PhaseDiff=phase(S[2,1] / S[3,1])');
+    comps.push(`  <Eqn Eqn1 1 640 ${yb} -29 17 0 0 ${eqs.map(x => `"${x}" 1`).join(' ')} "yes" 0>`);
+    const plot = np === 3 ? ['S11_dB', 'S21_dB', 'S31_dB', 'S32_dB', 'S22_dB'] : ['S11_dB', 'S21_dB', 'S31_dB', 'S41_dB'];
+    const colours = ['#0000ff', '#ff0000', '#008000', '#ff8000', '#800080'];
+    const yd = yb + 260 + 320;   // diagrams are placed by their bottom-left corner
+    const diag = `  <Rect 200 ${yd} 560 320 3 #c0c0c0 1 00 1 0 1 1 1 -40 10 0 1 -1 0.5 1 315 0 225 1 0 0 "" "" "">\n${plot.map((v, i) => `\t<"${v}" ${colours[i]} 0 3 0 0 0 0>`).join('\n')}\n  <legend vis="1" x="0" y="0"/>\n  </Rect>\n  <Tab 860 ${yd} 520 320 3 #c0c0c0 1 00 1 1 1 1 1 0 1 1 1 0 1 301 315 0 225 1 0 0 "" "" "">\n${plot.concat(['PhaseDiff']).map(v => `\t<"${v}" #0000ff 0 3 1 0 0 0>`).join('\n')}\n  <legend vis="0" x="0" y="0"/>\n  </Tab>`;
+    const name = (title().replace(/[^A-Za-z0-9]+/g, '_') + '_' + (board ? 'board' : 'ideal')).replace(/^_|_$/g, '');
+    return { name: name + '.sch', text: `<Qucs Schematic 26.1.99>
+<Properties>
+  <View=0,0,${Math.max(1500, xr + 200)},${yd + 200},1,0,0>
+  <Grid=10,10,1>
+  <DataSet=${name}.dat>
+  <DataDisplay=${name}.dpl>
+  <OpenDisplay=0>
+  <Script=${name}.m>
+  <RunScript=0>
+  <showFrame=0>
+  <FrameText0=${title()} - RF Coupler Designer>
+  <FrameText1=Drawn By:>
+  <FrameText2=Date:>
+  <FrameText3=Revision:>
+</Properties>
+<Symbol>
+</Symbol>
+<Components>
+${comps.join('\n')}
+</Components>
+<Wires>
+${wires.join('\n')}
+</Wires>
+<Diagrams>
+${diag}
+</Diagrams>
+<Paintings>
+  <Text 200 60 12 #000000 0 "${title()}, ${band(cfg)}. Made with RF Coupler Designer. ${board ? 'Microstrip lines on your substrate; T-junctions are not included.' : 'Ideal lines: TLIN length is in air, so a quarter-wave at f0 is ' + q(C0 / f0 / 4 * 1e3) + ' mm.'} Press F2 to simulate.">
+</Paintings>
+` };
+  }
+  function saveText(name, text, msgEl) {
+    let ok = false;
+    try {
+      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' })); a.download = name;
+      document.body.appendChild(a); a.click(); a.remove(); ok = true;
+    } catch (e) { ok = false; }
+    msgEl.textContent = ok ? `Saved ${name}. If nothing downloaded, use Copy and paste into a new .sch file.` : 'Download blocked here. Use Copy.';
+  }
+
   /* ---------- compute ---------- */
   let run = 0, st = null, overlay = false, tab = 'design', showAll = false, meas = null, measMode = 'io1', measErr = '';
   function compute() {
@@ -564,6 +712,12 @@
     <div class="blk"><h3><span class="grow">Schematic</span><button type="button" class="btn" id="copy">Copy ${d.lumped ? 'parts' : 'dimensions'} list</button></h3>
       <div class="schem scroll">${schematic()}</div></div>
     <div class="blk"><h3><span class="grow">${d.lumped ? 'Parts to buy' : 'Track sizes'}</span>${d.lumped ? `<label class="check"><input type="checkbox" id="showall" ${showAll ? 'checked' : ''}><span>Compare with formula values</span></label>` : ''}</h3>${partsTable()}</div>
+    <div class="blk"><h3>Open it in Qucs-S</h3>
+      <p class="sub">A ready-to-run schematic with every part, the ports, an S-parameter sweep and a plot. Made for Qucs-S 26. ${d.lumped ? 'Parts are ideal (no Q losses).' : cfg.tech === 'ms' ? '“Ideal lines” checks the design itself; “Real board” uses microstrip lines on your substrate.' : 'Stripline is exported as ideal lines.'}</p>
+      <div class="row">
+        <button type="button" class="btn" id="qx-ideal">Download${d.lumped ? '' : ' ideal lines'} (.sch)</button><button type="button" class="btn" id="qc-ideal">Copy</button>
+        ${!d.lumped && cfg.tech === 'ms' ? '<button type="button" class="btn" id="qx-board">Download real board (.sch)</button><button type="button" class="btn" id="qc-board">Copy</button>' : ''}
+      </div><p class="hint" id="qx-msg" aria-live="polite" style="margin-top:6px"></p></div>
     ${tips.length ? `<div class="blk"><h3>Good to know</h3><ul class="goodtoknow">${tips.map(n => `<li>${n.html}</li>`).join('')}</ul></div>` : ''}
   </div>
 
@@ -653,6 +807,13 @@
     $('measfile').addEventListener('change', e => { const f = e.target.files && e.target.files[0]; if (f) readMeas(f); });
     if ($('measclear')) $('measclear').addEventListener('click', () => { meas = null; measErr = ''; render(); });
     if ($('measmode')) $('measmode').addEventListener('change', e => { measMode = e.target.value; render(); });
+    ['ideal', 'board'].forEach(k => {
+      const dl = $('qx-' + k), cp = $('qc-' + k), msg = $('qx-msg');
+      if (dl) dl.addEventListener('click', () => { const f = qucsSch(k); saveText(f.name, f.text, msg); });
+      if (cp) cp.addEventListener('click', () => { const f = qucsSch(k);
+        try { navigator.clipboard.writeText(f.text).then(() => { msg.textContent = `Copied. Paste into a text file and save it as ${f.name}.`; }, () => { msg.textContent = 'Copy blocked here. Use Download on the GitHub site.'; }); }
+        catch (e) { msg.textContent = 'Copy blocked here. Use Download on the GitHub site.'; } });
+    });
     const sa = $('showall'); if (sa) sa.addEventListener('change', e => { showAll = e.target.checked; render(); });
     sheet.querySelectorAll('.tabs button').forEach(bt => bt.addEventListener('click', () => {
       tab = bt.id.slice(4);
@@ -679,5 +840,5 @@
   if (!applyLink(location.hash.slice(1))) loadForm();
   syncForm(); writeHash(); compute();
   window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (h !== linkCode() && applyLink(h)) { syncForm(); saveForm(); compute(); } });
-  window.__rf = { get st() { return st; }, compute };
+  window.__rf = { get st() { return st; }, compute, qucsSch: k => qucsSch(k) };
 })();

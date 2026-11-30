@@ -21,6 +21,7 @@ For each design it shows:
 - **S-parameter curves** across the band, with the textbook-formula design as a dashed overlay.
 - **Tolerance check:** 200 simulated builds with parts picked at random inside their tolerances.
 - **Warnings** such as a lumped low-pass cutoff inside your band, tracks too narrow to make, or lines too long for a board.
+- **Open it in Qucs-S:** download a ready-to-run Qucs-S schematic of the design, drawn as the real wired circuit with ports, an S-parameter sweep, equations and a plot. Microstrip designs also get a real-board version with MLIN lines on your substrate. Tested in Qucs-S 26.1.
 - **Compare with your measurement:** load a Touchstone file (.s2p, .s3p or .s4p) from a VNA or another simulator and see it drawn dotted over the simulation, with measured and simulated worst values side by side. The file never leaves your browser.
 - **Shareable links:** the whole design is saved in the address. Use “Copy link to this design” to send a classmate or lecturer the exact setup.
 - **How each number was found:** every step with its formula and the numbers filled in.
