@@ -318,6 +318,52 @@ const RF = (() => {
     return { Zs: c.Zs.map(v => v * z0), Zb: c.Zb.map(v => v * z0), info: { method: 'minimax', worst: c.worst } };
   }
 
+
+  /* ---------- Touchstone (.sNp) reader: returns { n, z0, f:[Hz], S:[n][n][{re,im}] per frequency } ---------- */
+  function parseTouchstone(text, nports) {
+    const n = nports, mult = { HZ: 1, KHZ: 1e3, MHZ: 1e6, GHZ: 1e9 };
+    let fm = 1e9, fmt = 'MA', z0 = 50, kind = 'S', seenOpt = false;
+    const nums = [];
+    for (const raw of text.split(/\r?\n/)) {
+      const line = raw.replace(/!.*/, '').trim();
+      if (!line) continue;
+      if (line[0] === '#') {
+        if (seenOpt) continue; seenOpt = true;
+        const tk = line.slice(1).trim().toUpperCase().split(/\s+/);
+        for (let i = 0; i < tk.length; i++) {
+          const t = tk[i];
+          if (mult[t]) fm = mult[t];
+          else if (t === 'RI' || t === 'MA' || t === 'DB') fmt = t;
+          else if ('SYZHG'.includes(t) && t.length === 1) kind = t;
+          else if (t === 'R' && tk[i + 1]) { z0 = parseFloat(tk[i + 1]); i++; }
+        }
+        continue;
+      }
+      if (line[0] === '[') throw new Error('Touchstone version 2 keywords are not supported. Export the file as Touchstone 1.1.');
+      for (const t of line.split(/[\s,]+/)) { const v = parseFloat(t); if (!isNaN(v)) nums.push(v); }
+    }
+    if (kind !== 'S') throw new Error('The file holds ' + kind + '-parameters. Export S-parameters instead.');
+    const per = 1 + 2 * n * n;
+    if (nums.length < per) throw new Error('No data found. Check that the file is a ' + n + '-port Touchstone file.');
+    const rows = Math.floor(nums.length / per), f = [], S = [];
+    for (let r = 0; r < rows; r++) {
+      const o = r * per; f.push(nums[o] * fm);
+      const M = Array.from({ length: n }, () => new Array(n));
+      for (let k = 0; k < n * n; k++) {
+        const a = nums[o + 1 + 2 * k], b = nums[o + 2 + 2 * k];
+        // 2-port files list S11 S21 S12 S22; all others row by row
+        const i = n === 2 ? k % 2 : Math.floor(k / n), j = n === 2 ? Math.floor(k / 2) : k % n;
+        let re, im;
+        if (fmt === 'RI') { re = a; im = b; }
+        else { const mag = fmt === 'DB' ? Math.pow(10, a / 20) : a, ang = b * Math.PI / 180; re = mag * Math.cos(ang); im = mag * Math.sin(ang); }
+        M[i][j] = { re, im };
+      }
+      S.push(M);
+    }
+    for (let r = 1; r < f.length; r++) if (!(f[r] > f[r - 1])) throw new Error('Frequencies must increase down the file (row ' + (r + 1) + ').');
+    return { n, z0, f, S };
+  }
+
   /* ---------- E-series rounding ---------- */
   const E12 = [1, 1.2, 1.5, 1.8, 2.2, 2.7, 3.3, 3.9, 4.7, 5.6, 6.8, 8.2];
   const E24 = [1, 1.1, 1.2, 1.3, 1.5, 1.6, 1.8, 2, 2.2, 2.4, 2.7, 3, 3.3, 3.6, 3.9, 4.3, 4.7, 5.1, 5.6, 6.2, 6.8, 7.5, 8.2, 9.1];
@@ -551,7 +597,7 @@ const RF = (() => {
     return { yield: pass / runs, p95, runs };
   }
 
-  return { blPrototype, blNetIdeal, stepE, refineRounded, monteCarlo, C0, simulate, dB, ph, wrap, figures, violation, bandSummary, linspace, makeDE, golden, rng,
+  return { parseTouchstone, blPrototype, blNetIdeal, stepE, refineRounded, monteCarlo, C0, simulate, dB, ph, wrap, figures, violation, bandSummary, linspace, makeDE, golden, rng,
     msAnalyze, msSynth, msEeffF, slExact, slAnalyze, slSynth, lineModel, lineEeff, lineAlpha,
     wilkPrototype, wilkNetIdeal, roundE, SERIES, makeDesign, makeOptimiser };
 })();

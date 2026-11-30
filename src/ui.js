@@ -121,8 +121,71 @@
   }
   const shareUrl = () => (/github\.io$/.test(location.hostname) ? location.href.split('#')[0] : SITE) + '#' + linkCode();
 
+  /* ---------- measured data (Touchstone) ---------- */
+  // Port order assumed in the file: 1 input, 2 output 1 / through, 3 output 2 / coupled, 4 isolated.
+  const MODES = {
+    wilkinson: [['io1', 'Input → Output 1 (other output terminated)'], ['io2', 'Input → Output 2 (other output terminated)'], ['iso', 'Output 1 → Output 2 (isolation)']],
+    hybrid: [['io1', 'Input → Through'], ['io2', 'Input → Coupled'], ['iso', 'Input → Isolated']]
+  };
+  function measMap() {
+    if (!meas || !st) return null;
+    const w = st.d.circuit === 'wilkinson', n = meas.n, m = {};
+    if (n === 2) {
+      if (measMode === 'iso') m.iso = [1, 0];
+      else { m.s11 = [0, 0]; if (w) { m.thru = [1, 0]; m.s22 = [1, 1]; } else m[measMode === 'io1' ? 'thru' : 'coup'] = [1, 0]; }
+    } else if (w && n === 3) { m.s11 = [0, 0]; m.s22 = [[1, 1], [2, 2]]; m.iso = [2, 1]; m.thru = [1, 0]; }
+    else if (!w && n === 4) { m.s11 = [0, 0]; m.iso = [3, 0]; m.thru = [1, 0]; m.coup = [2, 0]; }
+    else if (!w && n === 3) { m.s11 = [0, 0]; m.thru = [1, 0]; m.coup = [2, 0]; }
+    else return { unusable: `A ${n}-port file does not match a ${w ? '3-port divider' : '4-port hybrid'}.` };
+    return m;
+  }
+  function measCurves(freqs) {
+    const map = measMap(); if (!map || map.unusable) return null;
+    const out = {}, f = meas.f, n = f.length;
+    const dbAt = (r, i, j) => { const c = meas.S[r][i][j]; return 10 * Math.log10(c.re * c.re + c.im * c.im + 1e-30); };
+    const val = (r, p) => Array.isArray(p[0]) ? Math.max(...p.map(q => dbAt(r, q[0], q[1]))) : dbAt(r, p[0], p[1]);
+    for (const k in map) {
+      out[k] = freqs.map(x => {
+        if (x < f[0] || x > f[n - 1]) return NaN;
+        let a = 0, b = n - 1; while (b - a > 1) { const c = (a + b) >> 1; if (f[c] <= x) a = c; else b = c; }
+        const t = f[b] === f[a] ? 0 : (x - f[a]) / (f[b] - f[a]);
+        return val(a, map[k]) * (1 - t) + val(b, map[k]) * t;
+      });
+    }
+    return out;
+  }
+  function measSummary() {
+    if (!meas || !st) return '';
+    const map = measMap();
+    if (map && map.unusable) return `<p class="note">${map.unusable} Use a 3-port file for a Wilkinson, a 4-port file for a hybrid, or a 2-port file and say which pair it measured.</p>`;
+    const fb = RF.linspace(st.cfg.f1, st.cfg.f2, 81), c = measCurves(fb), w = st.d.circuit === 'wilkinson';
+    const inband = fb.some((x, i) => Object.values(c).some(a => isFinite(a[i])));
+    if (!inband) return `<p class="note">The file covers ${fmtF(meas.f[0])}–${fmtF(meas.f[meas.f.length - 1])}, which does not overlap your band.</p>`;
+    const worst = k => Math.max(...c[k].filter(isFinite)), rows = [];
+    if (c.s11) rows.push(['Input match, worst', dBs(worst('s11')) + ' dB', dBs(st.sum.use.s11) + ' dB']);
+    if (c.s22) rows.push(['Output match, worst', dBs(worst('s22')) + ' dB', dBs(st.sum.use.s22) + ' dB']);
+    if (c.iso) rows.push(['Isolation, worst', dBs(worst('iso')) + ' dB', dBs(st.sum.use.iso) + ' dB']);
+    const lossTxt = k => { const a = c[k].filter(isFinite).map(v => -v); return Math.min(...a).toFixed(2) + '–' + Math.max(...a).toFixed(2) + ' dB'; };
+    if (c.thru) rows.push([w ? 'Loss to the output' : 'Loss to through', lossTxt('thru'), `${st.sum.use.ilMin.toFixed(2)}–${st.sum.use.ilMax.toFixed(2)} dB`]);
+    if (c.coup) rows.push(['Loss to coupled', lossTxt('coup'), `${st.sum.use.ilMin.toFixed(2)}–${st.sum.use.ilMax.toFixed(2)} dB`]);
+    const covered = meas.f[0] <= st.cfg.f1 && meas.f[meas.f.length - 1] >= st.cfg.f2;
+    return `<div class="scroll" style="margin-top:12px"><table><thead><tr><th>Across ${band(st.cfg)}</th><th class="n use">Measured</th><th class="n">Simulated</th></tr></thead><tbody>${rows.map(r => `<tr><td>${r[0]}</td><td class="n use">${r[1]}</td><td class="n dim">${r[2]}</td></tr>`).join('')}</tbody></table></div>${covered ? '' : `<p class="note">The file only covers part of your band (${fmtF(meas.f[0])}–${fmtF(meas.f[meas.f.length - 1])}); worst values are for that part.</p>`}`;
+  }
+  function readMeas(file) {
+    const m = /\.s(\d)p$/i.exec(file.name);
+    if (!m || +m[1] < 2 || +m[1] > 4) { measErr = 'Choose a Touchstone file ending in .s2p, .s3p or .s4p.'; meas = null; render(); return; }
+    const r = new FileReader();
+    r.onload = () => {
+      try { meas = Object.assign(RF.parseTouchstone(String(r.result), +m[1]), { name: file.name }); measErr = ''; }
+      catch (e) { meas = null; measErr = `Couldn't read ${file.name}: ${e.message}`; }
+      render();
+    };
+    r.onerror = () => { measErr = `Couldn't open ${file.name}.`; render(); };
+    r.readAsText(file);
+  }
+
   /* ---------- compute ---------- */
-  let run = 0, st = null, overlay = false, tab = 'design', showAll = false;
+  let run = 0, st = null, overlay = false, tab = 'design', showAll = false, meas = null, measMode = 'io1', measErr = '';
   function compute() {
     run++; const my = run, cfg = readCfg(), bad = problem(cfg);
     if (bad) { st = null; sheet.innerHTML = `<div class="err"><b>Can't calculate yet.</b> ${bad}</div>`; return; }
@@ -314,7 +377,8 @@
     if (c.spec != null) g += `<line class="spec" x1="${m.l}" x2="${W - m.r}" y1="${Y(c.spec)}" y2="${Y(c.spec)}"/><text class="t" x="${W - m.r - 4}" y="${Y(c.spec) - 5}" text-anchor="end">target ${num(c.spec).replace('-', '−')} dB</text>`;
     g += `<text class="t" x="${W - m.r}" y="${H - 3}" text-anchor="end">frequency, ${uName}</text><text class="t" x="${m.l - 7}" y="10" text-anchor="end">dB</text>`;
     const lo = c.y0 - 0.06 * (c.y1 - c.y0);
-    c.series.forEach(sr => { g += `<path class="tr ${sr.cls}${sr.ghost ? ' ghost' : ''}" clip-path="url(#${c.id}-clip)" d="${sr.data.map((v, i) => (i ? 'L' : 'M') + X(fs[i]).toFixed(1) + ' ' + Y(Math.max(lo, Math.min(c.y1 + 1, v))).toFixed(1)).join('')}"/>`; });
+    c.series.forEach(sr => { let pen = 'M'; const d = sr.data.map((v, i) => { if (!isFinite(v)) { pen = 'M'; return ''; } const p = pen + X(fs[i]).toFixed(1) + ' ' + Y(Math.max(lo, Math.min(c.y1 + 1, v))).toFixed(1); pen = 'L'; return p; }).join('');
+      g += `<path class="tr ${sr.cls}${sr.ghost ? ' ghost' : ''}${sr.meas ? ' meas' : ''}" clip-path="url(#${c.id}-clip)" d="${d}"/>`; });
     g += `<g class="hov" style="display:none"><line class="cross" y1="${m.t}" y2="${H - m.b}"/>${c.series.filter(sr => !sr.ghost).map(sr => `<circle class="mk ${sr.cls}" r="4.5"/>`).join('')}</g>`;
     g += `<rect class="hit" x="${m.l}" y="${m.t}" width="${W - m.l - m.r}" height="${H - m.t - m.b}" fill="transparent"/>`;
     host.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${c.title}">${g}</svg><div class="tip-box" style="display:none"></div>`;
@@ -322,8 +386,8 @@
     const move = ev => {
       const r = hit.getBoundingClientRect(), i = Math.max(0, Math.min(fs.length - 1, Math.round((ev.clientX - r.left) / r.width * (fs.length - 1))));
       hov.style.display = ''; hov.querySelector('line').setAttribute('x1', X(fs[i])); hov.querySelector('line').setAttribute('x2', X(fs[i]));
-      hov.querySelectorAll('circle').forEach((ci, k) => { const v = solid[k].data[i]; ci.setAttribute('cx', X(fs[i])); ci.setAttribute('cy', Y(Math.max(c.y0, Math.min(c.y1, v)))); ci.style.display = v < c.y0 || v > c.y1 ? 'none' : ''; });
-      tip.innerHTML = `<b>${fmtF(fs[i], 4)}</b>` + solid.map(sr => `<div><span><i class="${sr.cls}"></i>${sr.name}</span><em>${dBs(sr.data[i], c.dec)} dB</em></div>`).join('');
+      hov.querySelectorAll('circle').forEach((ci, k) => { const v = solid[k].data[i]; ci.setAttribute('cx', X(fs[i])); ci.setAttribute('cy', Y(Math.max(c.y0, Math.min(c.y1, v)))); ci.style.display = !isFinite(v) || v < c.y0 || v > c.y1 ? 'none' : ''; });
+      tip.innerHTML = `<b>${fmtF(fs[i], 4)}</b>` + solid.filter(sr => isFinite(sr.data[i])).map(sr => `<div><span><i class="${sr.cls}${sr.meas ? ' m' : ''}"></i>${sr.name}${sr.meas ? ', measured' : ''}</span><em>${dBs(sr.data[i], c.dec)} dB</em></div>`).join('');
       tip.style.display = ''; const tw = tip.offsetWidth, px = X(fs[i]);
       tip.style.left = Math.max(0, Math.min(W - tw, px + (px > W / 2 ? -tw - 12 : 12))) + 'px'; tip.style.top = (m.t + 6) + 'px';
     };
@@ -504,14 +568,23 @@
   </div>
 
   <div class="panel-body" id="pane-perf" role="tabpanel" ${tab === 'perf' ? '' : 'hidden'}>
+    <div class="blk"><h3>Compare with your measurement</h3>
+      <p class="sub">Load a Touchstone file from your VNA or simulator (Qucs-S, ADS, Sonnet). It is drawn as dotted lines on both charts. ${wilk ? 'A 3-port file' : 'A 4-port file'} gives every curve; a 2-port file gives the pair you measured. Port order: 1 input, 2 ${wilk ? 'output 1' : 'through'}, 3 ${wilk ? 'output 2' : 'coupled'}${wilk ? '' : ', 4 isolated'}. The file stays in your browser.</p>
+      <div class="row"><label class="btn" for="measfile">Choose .s2p / .s3p / .s4p file</label><input type="file" id="measfile" accept=".s2p,.s3p,.s4p,.S2P,.S3P,.S4P" hidden>
+        ${meas ? `<span class="hint">${meas.name} · ${meas.n}-port · ${meas.f.length} points, ${fmtF(meas.f[0])}–${fmtF(meas.f[meas.f.length - 1])}</span><button type="button" class="btn" id="measclear">Remove</button>` : ''}</div>
+      ${meas && meas.n === 2 ? `<label class="mini" style="margin-top:10px;max-width:360px">This 2-port file measured<select id="measmode">${MODES[wilk ? 'wilkinson' : 'hybrid'].map(([k, n]) => `<option value="${k}" ${measMode === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>` : ''}
+      ${measErr ? `<p class="note" style="color:var(--bad)">${measErr}</p>` : ''}
+      ${measSummary()}
+    </div>
     <div class="blk"><h3>Match and isolation</h3><p class="sub">Lower is better. Every curve should stay under the dashed target line inside the shaded band.</p>
-      <div class="legend">${names.map((n, i) => `<span><i class="c${i + 1}"></i>${n}</span>`).join('')}</div>
+      <div class="legend">${names.map((n, i) => `<span><i class="c${i + 1}"></i>${n}</span>`).join('')}${meas ? '<span><i class="m"></i>dotted: measured</span>' : ''}</div>
       <div class="chart" id="ch-main"></div></div>
     <div class="blk"><h3>Power split</h3><p class="sub">${wilk ? 'Power reaching each output. Both outputs follow the same curve; 3.01 dB is a perfect split.' : 'The two outputs should sit on top of each other near 3 dB.'}</p>
-      <div class="legend">${splitNames.map((n, i) => `<span><i class="c${i + 1}"></i>${n}</span>`).join('')}</div>
+      <div class="legend">${splitNames.map((n, i) => `<span><i class="c${i + 1}"></i>${n}</span>`).join('')}${meas ? '<span><i class="m"></i>dotted: measured</span>' : ''}</div>
       <div class="chart" id="ch-zoom"></div>
       <label class="check" style="margin-top:8px"><input type="checkbox" id="ovl" ${overlay ? 'checked' : ''}><span>Also show the ${ghostName} as dashed lines</span></label></div>
     <div class="blk"><h3>Worst values across ${band(cfg)}</h3>${perfTable()}</div>
+
   </div>
 
   <div class="panel-body" id="pane-tol" role="tabpanel" ${tab === 'tol' ? '' : 'hidden'}>
@@ -560,11 +633,15 @@
     // charts
     const sw = st.sw, mk = (src, ghost) => keys.map((k, i) => ({ cls: 'c' + (i + 1), name: names[i].replace(/ \(.*/, ''), data: src[k], ghost }));
     const zs = (src, ghost) => splitKeys.map((k, i) => ({ cls: 'c' + (i + 1), name: splitNames[i].replace(/ \(.*/, ''), data: src[k], ghost }));
-    let lo = -3.5; splitKeys.forEach(k => sw.use[k].forEach((v, j) => { if (st.freqs[j] >= cfg.f1 && st.freqs[j] <= cfg.f2) lo = Math.min(lo, v); }));
+    let lo = -3.5; const mcz = measCurves(st.freqs) || {};
+    splitKeys.forEach(k => [sw.use[k], mcz[k] || []].forEach(arr => arr.forEach((v, j) => { if (isFinite(v) && st.freqs[j] >= cfg.f1 && st.freqs[j] <= cfg.f2) lo = Math.min(lo, v); })));
     const zy0 = Math.max(-12, Math.floor(lo - 0.6)), zstep = (-2 - zy0) > 5 ? 2 : 1;
+    const mc2 = measCurves(st.freqs) || {};
+    const mm = keys.map((k, i) => mc2[k] ? { cls: 'c' + (i + 1), name: names[i].replace(/ \(.*/, ''), data: mc2[k], meas: 1 } : null).filter(Boolean);
+    const mz = splitKeys.map((k, i) => mc2[k] ? { cls: 'c' + (i + 1), name: splitNames[i].replace(/ \(.*/, ''), data: mc2[k], meas: 1 } : null).filter(Boolean);
     charts.length = 0;
-    charts.push({ id: 'ch-main', h: 300, freqs: st.freqs, band: [cfg.f1, cfg.f2], y0: -40, y1: 0, step: 10, spec: -spec.rl, dec: 1, title: 'Match and isolation against frequency, in dB', series: (overlay ? mk(sw.formula, 1) : []).concat(mk(sw.use)) });
-    charts.push({ id: 'ch-zoom', h: 200, freqs: st.freqs, band: [cfg.f1, cfg.f2], y0: zy0, y1: -2, step: zstep, spec: null, dec: 2, title: 'Power to each output against frequency, in dB', series: (overlay ? zs(sw.formula, 1) : []).concat(zs(sw.use)) });
+    charts.push({ id: 'ch-main', h: 300, freqs: st.freqs, band: [cfg.f1, cfg.f2], y0: -40, y1: 0, step: 10, spec: -spec.rl, dec: 1, title: 'Match and isolation against frequency, in dB', series: (overlay ? mk(sw.formula, 1) : []).concat(mk(sw.use), mm) });
+    charts.push({ id: 'ch-zoom', h: 200, freqs: st.freqs, band: [cfg.f1, cfg.f2], y0: zy0, y1: -2, step: zstep, spec: null, dec: 2, title: 'Power to each output against frequency, in dB', series: (overlay ? zs(sw.formula, 1) : []).concat(zs(sw.use), mz) });
     if (tab === 'perf')     charts.forEach(drawChart);
     $('ovl').addEventListener('change', e => { overlay = e.target.checked; render(); });
     $('share').addEventListener('click', () => {
@@ -573,6 +650,9 @@
       try { navigator.clipboard.writeText(url).then(() => show('Copied. Anyone who opens it sees this exact design.'), () => show('Copy blocked here. Link: ' + url)); }
       catch (e) { show('Copy blocked here. Link: ' + url); }
     });
+    $('measfile').addEventListener('change', e => { const f = e.target.files && e.target.files[0]; if (f) readMeas(f); });
+    if ($('measclear')) $('measclear').addEventListener('click', () => { meas = null; measErr = ''; render(); });
+    if ($('measmode')) $('measmode').addEventListener('change', e => { measMode = e.target.value; render(); });
     const sa = $('showall'); if (sa) sa.addEventListener('change', e => { showAll = e.target.checked; render(); });
     sheet.querySelectorAll('.tabs button').forEach(bt => bt.addEventListener('click', () => {
       tab = bt.id.slice(4);
