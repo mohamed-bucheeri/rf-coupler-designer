@@ -977,6 +977,47 @@ if (typeof module !== 'undefined') module.exports = RF;
     } catch (e) { /* ignore */ }
   }
 
+
+  /* ---------- shareable links: the whole form in the address (#d-...) ---------- */
+  // Fixed order. Radios by name, the rest by id. Only letters, digits and hyphens, so the link
+  // survives everywhere (dots become "p": 2.5 -> 2p5).
+  const LINK = ['r:circuit', 'r:tech', 'r:sections', 'r:cells', 'opt', 'f1', 'f2', 'funit', 'z0', 'spec', 'preset', 'er', 'tand', 'h', 'b', 't', 'wmin', 'lcSeries', 'rSeries', 'qL', 'qC', 'tolL', 'tolC', 'tolR', 'tolEr', 'tolW'];
+  const SITE = 'https://mohamed-bucheeri.github.io/rf-coupler-designer/';
+  const PRE = { 'fr4-16': 'a', 'fr4-08': 'b', jlc4: 'c', ro4350: 'd', custom: 'e' };
+  const enc = v => String(v).trim().replace(/^-/, 'm').replace(/\./g, 'p').replace(/[^A-Za-z0-9]/g, '');
+  const dec = v => v.replace(/p/g, '.').replace(/^m/, '-');
+  function linkCode() {
+    return 'd-' + LINK.map(k => {
+      if (k.startsWith('r:')) { const e = document.querySelector(`input[name=${k.slice(2)}]:checked`); return enc(e ? e.value : ''); }
+      const e = $(k); if (!e) return '';
+      if (e.type === 'checkbox') return e.checked ? '1' : '0';
+      if (k === 'preset') return PRE[e.value] || 'e';
+      if (k === 'funit') return { kHz: 'k', MHz: 'M', GHz: 'G' }[e.value];
+      return enc(e.value);
+    }).join('-');
+  }
+  function applyLink(code) {
+    if (!/^d-/.test(code || '')) return false;
+    const parts = code.slice(2).split('-');
+    if (parts.length < 10) return false;
+    LINK.forEach((k, i) => {
+      const v = parts[i]; if (v == null || v === '') return;
+      if (k.startsWith('r:')) { const e = document.querySelector(`input[name=${k.slice(2)}][value="${v}"]`); if (e) e.checked = true; return; }
+      const e = $(k); if (!e) return;
+      if (e.type === 'checkbox') e.checked = v === '1';
+      else if (k === 'preset') { const p = Object.keys(PRE).find(x => PRE[x] === v); if (p) e.value = p; }
+      else if (k === 'funit') { const u = { k: 'kHz', M: 'MHz', G: 'GHz' }[v]; if (u) e.value = u; }
+      else if (e.tagName === 'SELECT') { if ([...e.options].some(o => o.value === v)) e.value = v; }
+      else e.value = dec(v);
+    });
+    return true;
+  }
+  function writeHash() {
+    const h = '#' + linkCode();
+    try { if (location.hash !== h) history.replaceState(null, '', h); } catch (e) { /* not allowed here: the Copy link button still works */ }
+  }
+  const shareUrl = () => (/github\.io$/.test(location.hostname) ? location.href.split('#')[0] : SITE) + '#' + linkCode();
+
   /* ---------- compute ---------- */
   let run = 0, st = null, overlay = false, tab = 'design', showAll = false;
   function compute() {
@@ -1342,7 +1383,8 @@ if (typeof module !== 'undefined') module.exports = RF;
     sheet.innerHTML = `
 <section class="card">
   <div class="head">
-    <div><h1>${title()}</h1><div class="meta">${meta.map(m => `<span>${m}</span>`).join('')}</div></div>
+    <div><h1>${title()}</h1><div class="meta">${meta.map(m => `<span>${m}</span>`).join('')}</div>
+      <div class="row" style="margin-top:10px"><button type="button" class="btn" id="share">Copy link to this design</button><span class="hint" id="share-msg" aria-live="polite"></span></div></div>
     ${status}
   </div>
   <div class="tiles">${tiles.map(t => `<div class="tile"><span class="k">${t[0]}</span><span class="v">${t[1]}<small>${t[2]}</small></span><span class="t">${t[3]}</span></div>`).join('')}</div>
@@ -1422,6 +1464,12 @@ if (typeof module !== 'undefined') module.exports = RF;
     charts.push({ id: 'ch-zoom', h: 200, freqs: st.freqs, band: [cfg.f1, cfg.f2], y0: zy0, y1: -2, step: zstep, spec: null, dec: 2, title: 'Power to each output against frequency, in dB', series: (overlay ? zs(sw.formula, 1) : []).concat(zs(sw.use)) });
     if (tab === 'perf')     charts.forEach(drawChart);
     $('ovl').addEventListener('change', e => { overlay = e.target.checked; render(); });
+    $('share').addEventListener('click', () => {
+      const url = shareUrl(), msg = $('share-msg');
+      const show = t => { msg.textContent = t; setTimeout(() => { if (msg.textContent === t) msg.textContent = ''; }, 4000); };
+      try { navigator.clipboard.writeText(url).then(() => show('Copied. Anyone who opens it sees this exact design.'), () => show('Copy blocked here. Link: ' + url)); }
+      catch (e) { show('Copy blocked here. Link: ' + url); }
+    });
     const sa = $('showall'); if (sa) sa.addEventListener('change', e => { showAll = e.target.checked; render(); });
     sheet.querySelectorAll('.tabs button').forEach(bt => bt.addEventListener('click', () => {
       tab = bt.id.slice(4);
@@ -1440,12 +1488,14 @@ if (typeof module !== 'undefined') module.exports = RF;
 
   /* ---------- wiring ---------- */
   let deb;
-  const changed = () => { syncForm(); saveForm(); clearTimeout(deb); deb = setTimeout(compute, 180); };
+  const changed = () => { syncForm(); saveForm(); writeHash(); clearTimeout(deb); deb = setTimeout(compute, 180); };
   $('preset').addEventListener('change', () => { const p = PRESETS[$('preset').value]; if (p) { $('er').value = p[0]; $('tand').value = p[1]; $('h').value = p[2]; $('t').value = p[3]; } });
   ['er', 'tand', 'h', 't'].forEach(id => $(id).addEventListener('input', () => { if (radio('tech') === 'ms') $('preset').value = 'custom'; }));
   $('form').addEventListener('input', changed); $('form').addEventListener('change', changed);
   $('form').addEventListener('submit', e => e.preventDefault());
-  loadForm(); syncForm(); compute();
+  if (!applyLink(location.hash.slice(1))) loadForm();
+  syncForm(); writeHash(); compute();
+  window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (h !== linkCode() && applyLink(h)) { syncForm(); saveForm(); compute(); } });
   window.__rf = { get st() { return st; }, compute };
 })();
 
