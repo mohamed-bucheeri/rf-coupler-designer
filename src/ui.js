@@ -58,7 +58,14 @@
     const circuit = radio('circuit'), tech = radio('tech'), lumped = tech === 'lumped';
     $('row-sections').hidden = circuit === 'ratrace';
     const sp = parseFloat($('split').value) || 0, uneq = sp !== 0;
-    $('split-hint').textContent = (circuit === 'wilkinson' ? 'How many dB more power output 1 gets than output 2.' : circuit === 'branchline' ? 'How many dB more power the through port gets than the coupled port.' : 'How many dB more power output A gets than output B.') + ' 0 means an equal split; negative values favour the other output.';
+    {
+      const nm = circuit === 'wilkinson' ? ['Output 1', 'Output 2'] : circuit === 'branchline' ? ['Through', 'Coupled'] : ['Output A', 'Output B'];
+      const v = isFinite(sp) ? sp : 0, r = Math.pow(10, v / 10), p1 = r / (1 + r), p2 = 1 / (1 + r);
+      const row = (n, p) => `<span class="sp-row"><span>${n}</span><b>${(10 * Math.log10(p)).toFixed(2).replace('-', '−')} dB</b><span class="sp-bar"><i style="width:${(100 * p).toFixed(1)}%"></i></span><span>${Math.round(100 * p)}%</span></span>`;
+      $('split-hint').innerHTML = `The <b>difference</b> between the two outputs, not the level of each. <b>0 dB = equal split</b> (each output gets half the power, −3.01 dB).`
+        + `<span class="sp-box">${row(nm[0], p1)}${row(nm[1], p2)}</span>`
+        + (v === 0 ? 'Type a positive number to give ' + nm[0] + ' more power, or a negative number to give ' + nm[1] + ' more.' : `${v > 0 ? nm[0] : nm[1]} gets ${num(Math.abs(v))} dB more. ${v > 0 ? 'A negative value would favour ' + nm[1] : 'A positive value would favour ' + nm[0]} instead.`);
+    }
     document.querySelectorAll('input[name=sections]').forEach(e => { e.disabled = uneq; });
     $('row-sections').style.opacity = uneq ? .55 : '';
     if (uneq && circuit !== 'ratrace') { $('sec-hint').textContent = 'An unequal split uses one section in this version.'; return; }
