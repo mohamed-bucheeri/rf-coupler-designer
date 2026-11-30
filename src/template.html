@@ -226,6 +226,41 @@ circle.c1 { fill: var(--s1); } circle.c2 { fill: var(--s2); } circle.c3 { fill: 
 .about p { max-width: 60ch; }
 @media (max-width: 920px) { .about { padding: 4px 16px 32px; } }
 @media (prefers-reduced-motion: no-preference) { .bar i { transition: width .15s linear; } }
+
+/* what-if sliders */
+.wh-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 16px 22px; align-items: start; }
+.wh-list { display: flex; flex-direction: column; gap: 10px; max-height: 460px; overflow-y: auto; padding-right: 4px; }
+.wh-row { display: grid; grid-template-columns: minmax(0, 1fr) 120px 112px; gap: 4px 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--rule); }
+.wh-row label b { display: block; font-size: 14px; } .wh-row label small { display: block; color: var(--ink-3); font-size: 12px; line-height: 1.35; }
+.wh-row input[type=range] { width: 100%; accent-color: var(--accent); }
+.wh-row output { font: 500 13px var(--f-mono); text-align: right; } .wh-row output small { display: block; color: var(--ink-3); font-size: 11.5px; }
+.wh-why { background: var(--sunk); border-radius: 8px; padding: 12px 14px; font-size: 14px; display: flex; flex-direction: column; gap: 8px; position: sticky; top: 12px; }
+.wh-why .wh-res { border-top: 1px solid var(--rule-2); padding-top: 8px; }
+.legend i.g { border-top: 2px dashed var(--ink-3); opacity: .7; }
+@media (max-width: 760px) { .wh-grid { grid-template-columns: 1fr; } .wh-row { grid-template-columns: 1fr 104px; } .wh-row input[type=range] { grid-column: 1 / -1; grid-row: 2; } .wh-why { position: static; } }
+
+/* print sheet: html.printing is set just before printing so charts are measured at page width */
+.ponly { display: none; }
+html.printing body { background: #fff; font-size: 12.5px; }
+html.printing .top p, html.printing #form, html.printing .about, html.printing .tabs, html.printing .noprint, html.printing .btn, html.printing .check, html.printing .hit { display: none !important; }
+html.printing .ponly { display: block; }
+html.printing .grid { display: block; max-width: 720px; padding: 0; margin: 0 auto; }
+html.printing .top { padding: 0 0 8px; border: 0; background: none; }
+html.printing .card { border: 0; padding: 0; margin-bottom: 10px; }
+html.printing .sheet { gap: 8px; }
+html.printing .panel-body { gap: 12px; margin-bottom: 14px; }
+html.printing .ptitle { font-size: 16px; border-bottom: 2px solid var(--ink); padding-bottom: 3px; margin-top: 6px; }
+html.printing #pane-perf { break-before: page; }
+html.printing .blk, html.printing .tile, html.printing tr, html.printing .yield, html.printing .steps > li { break-inside: avoid; }
+html.printing .scroll { overflow: visible !important; }
+html.printing .schem svg, html.printing .board svg { max-width: 100%; height: auto; }
+html.printing .board svg { max-height: 330px; }
+html.printing .tiles { grid-template-columns: repeat(3, 1fr); }
+html.printing .pin table { font-size: 12px; margin-top: 10px; } html.printing .pin td:first-child { color: var(--ink-3); padding-right: 14px; white-space: nowrap; }
+html.printing .pfoot { font-size: 10.5px; color: var(--ink-3); word-break: break-all; margin-top: 8px; }
+html.printing * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+@page { size: A4; margin: 14mm 12mm; }
+@media print { body { background: #fff; } .top p, #form, .about, .tabs, .noprint, .btn { display: none !important; } .ponly { display: block; } }
 </style>
 </head>
 <body>

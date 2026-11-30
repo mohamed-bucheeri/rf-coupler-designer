@@ -226,6 +226,41 @@ circle.c1 { fill: var(--s1); } circle.c2 { fill: var(--s2); } circle.c3 { fill: 
 .about p { max-width: 60ch; }
 @media (max-width: 920px) { .about { padding: 4px 16px 32px; } }
 @media (prefers-reduced-motion: no-preference) { .bar i { transition: width .15s linear; } }
+
+/* what-if sliders */
+.wh-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 16px 22px; align-items: start; }
+.wh-list { display: flex; flex-direction: column; gap: 10px; max-height: 460px; overflow-y: auto; padding-right: 4px; }
+.wh-row { display: grid; grid-template-columns: minmax(0, 1fr) 120px 112px; gap: 4px 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--rule); }
+.wh-row label b { display: block; font-size: 14px; } .wh-row label small { display: block; color: var(--ink-3); font-size: 12px; line-height: 1.35; }
+.wh-row input[type=range] { width: 100%; accent-color: var(--accent); }
+.wh-row output { font: 500 13px var(--f-mono); text-align: right; } .wh-row output small { display: block; color: var(--ink-3); font-size: 11.5px; }
+.wh-why { background: var(--sunk); border-radius: 8px; padding: 12px 14px; font-size: 14px; display: flex; flex-direction: column; gap: 8px; position: sticky; top: 12px; }
+.wh-why .wh-res { border-top: 1px solid var(--rule-2); padding-top: 8px; }
+.legend i.g { border-top: 2px dashed var(--ink-3); opacity: .7; }
+@media (max-width: 760px) { .wh-grid { grid-template-columns: 1fr; } .wh-row { grid-template-columns: 1fr 104px; } .wh-row input[type=range] { grid-column: 1 / -1; grid-row: 2; } .wh-why { position: static; } }
+
+/* print sheet: html.printing is set just before printing so charts are measured at page width */
+.ponly { display: none; }
+html.printing body { background: #fff; font-size: 12.5px; }
+html.printing .top p, html.printing #form, html.printing .about, html.printing .tabs, html.printing .noprint, html.printing .btn, html.printing .check, html.printing .hit { display: none !important; }
+html.printing .ponly { display: block; }
+html.printing .grid { display: block; max-width: 720px; padding: 0; margin: 0 auto; }
+html.printing .top { padding: 0 0 8px; border: 0; background: none; }
+html.printing .card { border: 0; padding: 0; margin-bottom: 10px; }
+html.printing .sheet { gap: 8px; }
+html.printing .panel-body { gap: 12px; margin-bottom: 14px; }
+html.printing .ptitle { font-size: 16px; border-bottom: 2px solid var(--ink); padding-bottom: 3px; margin-top: 6px; }
+html.printing #pane-perf { break-before: page; }
+html.printing .blk, html.printing .tile, html.printing tr, html.printing .yield, html.printing .steps > li { break-inside: avoid; }
+html.printing .scroll { overflow: visible !important; }
+html.printing .schem svg, html.printing .board svg { max-width: 100%; height: auto; }
+html.printing .board svg { max-height: 330px; }
+html.printing .tiles { grid-template-columns: repeat(3, 1fr); }
+html.printing .pin table { font-size: 12px; margin-top: 10px; } html.printing .pin td:first-child { color: var(--ink-3); padding-right: 14px; white-space: nowrap; }
+html.printing .pfoot { font-size: 10.5px; color: var(--ink-3); word-break: break-all; margin-top: 8px; }
+html.printing * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+@page { size: A4; margin: 14mm 12mm; }
+@media print { body { background: #fff; } .top p, #form, .about, .tabs, .noprint, .btn { display: none !important; } .ponly { display: block; } }
 </style>
 </head>
 <body>
@@ -1360,7 +1395,7 @@ ${diag}
     run++; const my = run, cfg = readCfg(), bad = problem(cfg);
     if (bad) { st = null; sheet.innerHTML = `<div class="err"><b>Can't calculate yet.</b> ${bad}</div>`; return; }
     const d = RF.makeDesign(cfg);
-    st = { cfg, d, spec: cfg.spec, formula: d.seed.slice(), opt: null, busy: null };
+    st = { cfg, d, spec: cfg.spec, formula: d.seed.slice(), opt: null, busy: null, wi: { pct: {}, all: 0, last: null } };
     finish();
     if (d.lumped && cfg.optimise && !st.sum.formula.pass) optimise(my);
   }
@@ -1665,7 +1700,132 @@ ${diag}
     hit.addEventListener('pointermove', move); hit.addEventListener('pointerdown', move);
     hit.addEventListener('pointerleave', () => { hov.style.display = 'none'; tip.style.display = 'none'; });
   }
-  let rz; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (tab === 'perf') charts.forEach(drawChart); }, 120); });
+  let rz; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (document.documentElement.classList.contains('printing')) return; if (tab === 'perf') charts.forEach(drawChart); if (tab === 'what') whatUpdate(); }, 120); });
+
+
+  /* ---------- "what if" sliders: change one value, see why the response moves ---------- */
+  function whatNet() {
+    const { d, cfg } = st, w = st.wi, vals = st.use.slice();
+    let phys = null;
+    if (d.lumped) {
+      d.params.forEach((p, i) => { const k = 1 + (w.pct[i] || 0) / 100, g = (p.kind === 'L' || p.kind === 'C') ? 1 + w.all / 100 : 1; vals[i] *= k * g; });
+    } else {
+      phys = {}; const sub = cfg.sub;
+      d.params.forEach((p, i) => {
+        if (p.kind === 'R') { vals[i] *= 1 + (w.pct[i] || 0) / 100; return; }
+        if (p.kind !== 'Z') return;
+        const o = st.phys[i], W = o.W * (1 + (w.pct[i] || 0) / 100), lamG = o.lamG * (1 + w.all / 100);
+        if (!w.pct[i]) { phys[i] = Object.assign({}, o, { lamG }); return; }
+        const an = cfg.tech === 'ms' ? RF.msAnalyze(W, sub.h, sub.t, sub.er) : RF.slAnalyze(W, sub.b, sub.t, sub.er);
+        phys[i] = Object.assign({}, o, { W, Z: an.z0, lamG, mdl: RF.lineModel(Object.assign({ kind: cfg.tech }, sub), W, an.z0, an.eeff) });
+      });
+    }
+    return { net: d.build(vals, { real: true, phys: phys || st.phys }), vals, phys };
+  }
+  function bestMatchF(sw) { let k = 0; sw.s11.forEach((v, i) => { if (v < sw.s11[k]) k = i; }); return sw.s11[k] < -20 ? st.freqs[k] : null; }   // null: no clear dip
+  function whyText(base, now, fB, fN) {
+    const { d } = st, w = st.wi, i = w.last, circ = d.circuit;
+    if (i == null) return '<p>Move any slider. The explanation for that part appears here.</p>';
+    const pct = i === 'all' ? w.all : (w.pct[i] || 0);
+    let t;
+    if (i === 'all') t = d.lumped
+      ? `Every L and C sets a frequency through f = 1/(2π√LC). Scale all of them by the same factor and every one of those frequencies moves together: about ${(100 * (1 / (1 + pct / 100) - 1)).toFixed(0)}% for ${pct > 0 ? '+' : ''}${pct}% on the parts. The shape of the response stays the same; it just slides along the frequency axis. This is what parts that all drift the same way do (one batch, or temperature).`
+      : `A quarter-wave line only does its job at the frequency where it is exactly λ/4 long. Make every line ${pct > 0 ? 'longer' : 'shorter'} by ${Math.abs(pct)}% and that frequency moves about ${(100 * (1 / (1 + pct / 100) - 1)).toFixed(0)}%, so the whole response slides along the axis. The same thing happens when the board's εr is not what you assumed: a higher εr slows the wave, so the same copper is electrically longer.`;
+    else {
+      const p = d.params[i], role = p.role.toLowerCase();
+      if (p.kind === 'R') t = circ === 'wilkinson'
+        ? `When the two outputs carry the same signal, both ends of ${p.des} sit at the same voltage, so no current flows in it. That is why the input match and the loss barely move. It only works when something comes back from one output: it soaks that up so it does not reach the other output. So a wrong value shows up in <b>isolation</b> and <b>output match</b> first.`
+        : `This resistor terminates a port. A wrong value reflects part of the power back into the coupler.`;
+      else if (p.kind === 'L') t = /shunt/.test(role)
+        ? `This inductor cancels the leftover capacitance seen at the outputs of the unequal design. Off value, and the outputs stop being matched, so the output match and the split move first.`
+        : `A series inductor and its shunt capacitors copy a short piece of line (π-cell). L = Z·sinθ/ω: more L makes the cell act like a line that is both longer and higher in impedance. So the frequency where it works best moves ${pct > 0 ? 'down' : 'up'}, and the match gets worse because the impedance is no longer right.`;
+      else if (p.kind === 'C') t = /series/.test(role)
+        ? `This capacitor stands in for the 3λ/4 arm. That arm has to give a phase step of 270° (the same as −90°), and a capacitor gives it only near f₀. Change it and the frequency where the two paths cancel at the Δ port moves, so <b>isolation</b> is hit first.`
+        : /ports 2 and 4/.test(role)
+        ? `This capacitor cancels the leftover inductance seen at the outputs of the unequal design. Off value, and the outputs stop being matched.`
+        : `A shunt capacitor is the other half of the π-cell: C = tan(θ/2)/(ωZ). More C makes the cell look like a line that is longer and lower in impedance. Too much also pulls the cell's low-pass cutoff down, which is why lumped designs lose power at the top of the band.`;
+      else {
+        const o = st.phys[i], W = o.W * (1 + pct / 100), sub = st.cfg.sub, an = pct ? (st.cfg.tech === 'ms' ? RF.msAnalyze(W, sub.h, sub.t, sub.er) : RF.slAnalyze(W, sub.b, sub.t, sub.er)) : { z0: o.Z };
+        t = `A ${pct > 0 ? 'wider' : 'narrower'} track has ${pct > 0 ? 'lower' : 'higher'} impedance: ${num(o.Z, 3)} Ω → ${num(an.z0, 3)} Ω here. The length stays the same, so the main change is the impedance step the quarter-wave makes (Z<sub>in</sub> = Z²/Z<sub>load</sub>). `
+          + (circ === 'branchline' ? (/branch/.test(role) ? 'The branch (cross) lines set how much power couples across, so the coupled output and the match move first.' : 'The through lines set how much power stays on the top line, so the split between through and coupled moves first.')
+            : circ === 'ratrace' ? 'In a rat-race the ratio of the arm impedances sets the split, so the two outputs move apart.'
+            : 'In a Wilkinson each arm transforms the output load up to the input. The wrong impedance spoils the input match first, and in an unequal split it also moves the split.');
+      }
+    }
+    // what actually happened
+    const rows = [['input match', base.s11, now.s11], ['isolation', base.iso, now.iso]].concat(d.circuit === 'wilkinson' ? [['output match', base.s22, now.s22]] : []);
+    const worst = rows.map(r => [r[0], r[2] - r[1], r]).sort((a, b) => b[1] - a[1])[0];
+    let what = '';
+    if (fB && fN && Math.abs(fN - fB) / fB > 0.01) what += ` The best match moved from ${fmtF(fB, 4)} to ${fmtF(fN, 4)}.`;
+    if (worst[1] > 0.5) what += ` Biggest change in your band: ${worst[0]}, from ${dBs(worst[2][1])} to ${dBs(worst[2][2])} dB.`;
+    else if (pct && !what) what += ' In your band nothing gets more than 0.5 dB worse, so this part is forgiving.';
+    return `<p>${t}</p>${what ? `<p class="wh-res"><b>What happened:</b>${what}</p>` : ''}`;
+  }
+  function whatValue(i) {
+    const { d } = st, w = st.wi, p = d.params[i], pct = w.pct[i] || 0;
+    if (p.kind === 'Z') { const o = st.phys[i], W = o.W * (1 + pct / 100), sub = st.cfg.sub, an = st.cfg.tech === 'ms' ? RF.msAnalyze(W, sub.h, sub.t, sub.er) : RF.slAnalyze(W, sub.b, sub.t, sub.er); return `${W.toFixed(2)} mm, ${num(pct ? an.z0 : o.Z, 3)} Ω`; }
+    return fmtV(p.kind, st.use[i] * (1 + pct / 100) * ((p.kind === 'L' || p.kind === 'C') && d.lumped ? 1 + w.all / 100 : 1));
+  }
+  function whatPane() {
+    const { d } = st, w = st.wi, sl = (id, lab, sub, val, v) => `<div class="wh-row"><label for="wi-${id}"><b>${lab}</b><small>${sub}</small></label><input type="range" id="wi-${id}" data-k="${id}" min="-50" max="50" step="1" value="${v}"><output id="wo-${id}">${v > 0 ? '+' : v < 0 ? '−' : '±'}${Math.abs(v)}%<small>${val}</small></output></div>`;
+    const list = [sl('all', d.lumped ? 'All inductors and capacitors' : 'All line lengths', d.lumped ? 'moves every resonance together' : 'like a board with a different εr', '', w.all)]
+      .concat(d.params.map((p, i) => sl(i, `${p.des}${p.count > 1 ? ' ×' + p.count : ''}${p.kind === 'Z' ? ' width' : ''}`, p.role, whatValue(i), w.pct[i] || 0)));
+    return `<div class="blk"><h3><span class="grow">Change one value and see why</span><button type="button" class="btn" id="wi-reset">Reset</button></h3>
+      <p class="sub">Each slider moves one ${d.lumped ? 'part' : 'track or part'} away from the value in your design (−50% to +50%). Dashed lines are your design; solid lines are the changed one. Nothing here changes your design.</p>
+      <div class="wh-grid"><div class="wh-list">${list.join('')}</div><div class="wh-why" id="wi-why" aria-live="polite"></div></div></div>
+    <div class="blk"><h3>Match and isolation</h3><div class="legend" id="wi-leg"></div><div class="chart" id="ch-wi"></div></div>
+    <div class="blk"><h3>Power split</h3><div class="chart" id="ch-wi2"></div></div>
+    <div class="blk"><h3>Worst values across ${band(st.cfg)}</h3><div id="wi-tab"></div></div>`;
+  }
+  function whatUpdate() {
+    if (!st || !$('ch-wi')) return;
+    const { d, cfg, spec } = st, wilk = d.circuit === 'wilkinson', fsB = RF.linspace(cfg.f1, cfg.f2, 41);
+    const W = whatNet(), sw = sweepOf(W.net, st.freqs), base = st.sum.use, now = RF.bandSummary(d.circuit, W.net, fsB, spec);
+    const keys = wilk ? ['s11', 's22', 'iso'] : ['s11', 'iso'], names = wilk ? ['Input match', 'Output match', 'Isolation'] : ['Input match', 'Isolation'];
+    const sk = wilk && !d.unequal ? ['thru'] : ['thru', 'coup'], sn = wilk ? (d.unequal ? ['Output 1', 'Output 2'] : ['Each output']) : d.circuit === 'branchline' ? ['Through', 'Coupled'] : ['Output A', 'Output B'];
+    $('wi-leg').innerHTML = names.map((n, i) => `<span><i class="c${i + 1}"></i>${n}</span>`).join('') + '<span><i class="g"></i>dashed: your design</span>';
+    const ser = (ks, ns, a, b) => ks.map((k, i) => ({ cls: 'c' + (i + 1), name: ns[i] + ', design', data: a[k], ghost: 1 })).concat(ks.map((k, i) => ({ cls: 'c' + (i + 1), name: ns[i], data: b[k] })));
+    let lo = -3.5, hi = -2.5; sk.forEach(k => [st.sw.use[k], sw[k]].forEach(a => a.forEach((v, j) => { if (isFinite(v) && st.freqs[j] >= cfg.f1 && st.freqs[j] <= cfg.f2) { lo = Math.min(lo, v); hi = Math.max(hi, v); } })));
+    const zy0 = Math.max(-16, Math.floor(lo - 0.6)), zy1 = Math.min(0, Math.ceil(hi + 0.4));
+    drawChart({ id: 'ch-wi', h: 280, freqs: st.freqs, band: [cfg.f1, cfg.f2], y0: -40, y1: 0, step: 10, spec: -spec.rl, dec: 1, title: 'Match and isolation, design and changed', series: ser(keys, names, st.sw.use, sw) });
+    drawChart({ id: 'ch-wi2', h: 190, freqs: st.freqs, band: [cfg.f1, cfg.f2], y0: zy0, y1: zy1, step: (zy1 - zy0) > 6 ? 2 : 1, spec: null, dec: 2, title: 'Power to each output, design and changed', series: ser(sk, sn, st.sw.use, sw) });
+    const fB = bestMatchF(st.sw.use), fN = bestMatchF(sw);
+    const cell = (a, b, lowerBetter, f) => { const dd = b - a, cls = Math.abs(dd) < 0.05 ? '' : (dd < 0) === lowerBetter ? 'ok-t' : 'bad-t'; return `<td class="n">${f(a)}</td><td class="n ${cls}">${f(b)}</td>`; };
+    const db = v => dBs(v) + ' dB', rows = [['Input match', base.s11, now.s11, 1, db], wilk ? ['Output match', base.s22, now.s22, 1, db] : null, ['Isolation', base.iso, now.iso, 1, db], ['Highest loss to an output', base.ilMax, now.ilMax, 1, v => v.toFixed(2) + ' dB'],
+      (!wilk || d.unequal) ? [d.unequal ? 'Split error' : 'Imbalance', base.imb, now.imb, 1, v => v.toFixed(2) + ' dB'] : null, !wilk ? ['Phase error', base.phErr, now.phErr, 1, v => v.toFixed(1) + '°'] : null].filter(Boolean);
+    $('wi-tab').innerHTML = `<div class="scroll"><table><thead><tr><th></th><th class="n">Your design</th><th class="n">Changed</th></tr></thead><tbody>${rows.map(r => `<tr><td>${r[0]}</td>${cell(r[1], r[2], r[3], r[4])}</tr>`).join('')}
+      <tr><td>Best match at</td><td class="n">${fB ? fmtF(fB, 4) : 'no clear dip'}</td><td class="n">${fN ? fmtF(fN, 4) : 'no clear dip'}</td></tr>
+      <tr><td>Meets your ${spec.rl} dB target</td><td class="n">${base.pass ? 'yes' : 'no'}</td><td class="n ${now.pass === base.pass ? '' : now.pass ? 'ok-t' : 'bad-t'}">${now.pass ? 'yes' : 'no'}</td></tr></tbody></table></div>`;
+    $('wi-why').innerHTML = whyText(base, now, fB, fN);
+    d.params.forEach((p, i) => { const o = $('wo-' + i); if (o) { const v = st.wi.pct[i] || 0; o.innerHTML = `${v > 0 ? '+' : v < 0 ? '−' : '±'}${Math.abs(v)}%<small>${whatValue(i)}</small>`; } });
+    const oa = $('wo-all'); if (oa) oa.innerHTML = `${st.wi.all > 0 ? '+' : st.wi.all < 0 ? '−' : '±'}${Math.abs(st.wi.all)}%<small></small>`;
+  }
+
+  /* ---------- print / PDF sheet ---------- */
+  let printPrev = null;
+  function printPrep() {
+    if (!st || printPrev) return;
+    printPrev = document.documentElement.getAttribute('data-theme');
+    document.documentElement.setAttribute('data-theme', 'light'); document.documentElement.classList.add('printing');
+    sheet.querySelectorAll('[role=tabpanel]').forEach(p => { p.hidden = false; });
+    charts.forEach(drawChart);
+  }
+  function printDone() {
+    if (printPrev === null && !document.documentElement.classList.contains('printing')) return;
+    document.documentElement.classList.remove('printing');
+    if (printPrev) document.documentElement.setAttribute('data-theme', printPrev); else document.documentElement.removeAttribute('data-theme');
+    printPrev = null; if (st) render();
+  }
+  window.addEventListener('beforeprint', printPrep); window.addEventListener('afterprint', printDone);
+  function printInputs() {
+    const { cfg, spec, d } = st, t = cfg.tol, P = cfg.parts || {};
+    const rows = [['Band', `${band(cfg)}, centre ${fmtF(d.f0, 4)}`], ['Built as', TECH[cfg.tech] + (cfg.tech === 'ms' ? `, εr ${cfg.sub.er}, h ${cfg.sub.h} mm, copper ${cfg.sub.t} mm, tan δ ${cfg.sub.tand}` : cfg.tech === 'sl' ? `, εr ${cfg.sub.er}, b ${cfg.sub.b} mm, copper ${cfg.sub.t} mm` : '')],
+      ['Targets', `match and isolation ≤ −${spec.rl} dB${d.circuit === 'wilkinson' && !d.unequal ? '' : `, ${d.unequal ? 'split error' : 'imbalance'} ≤ ${spec.imb} dB`}${d.circuit === 'wilkinson' ? '' : `, phase ≤ ${spec.ph}°`}`],
+      d.unequal ? ['Power split', `${d.split} dB`] : null,
+      d.lumped ? ['Parts', `${P.lcSeries || 'E24'} L and C (Q ${P.qL} / ${P.qC}), ${P.rSeries || 'E24'} resistors`] : null,
+      ['Tolerances', d.lumped ? `L ±${num(t.L * 100)}%, C ±${num(t.C * 100)}%, R ±${num(t.R * 100)}%` : `εr ±${t.er}, width ±${num(t.w * 100)}%`]].filter(Boolean);
+    return `<div class="ponly pin"><table><tbody>${rows.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</tbody></table></div>`;
+  }
 
   /* ---------- text blocks ---------- */
   const TECH = { lumped: 'Lumped L-C', ms: 'Microstrip', sl: 'Stripline' };
@@ -1836,13 +1996,13 @@ ${diag}
     const splitNames = wilk ? (d.unequal ? ['To output 1 (S21)', 'To output 2 (S31)'] : ['To each output (S21)']) : d.circuit === 'branchline' ? ['Through (S21)', 'Coupled (S31)'] : ['Output A (S21)', 'Output B (S31)'], splitKeys = wilk && !d.unequal ? ['thru'] : ['thru', 'coup'];
     const ghostName = d.lumped ? 'textbook-formula values' : 'ideal lossless lines';
     const tolText = d.lumped ? `inductors ±${num(tol.L * 100)}%, capacitors ±${num(tol.C * 100)}%, resistors ±${num(tol.R * 100)}%` : `εr ±${tol.er}, track width ±${num(tol.w * 100)}%${wilk ? `, resistors ±${num(tol.R * 100)}%` : ''}`;
-    const TABS = [['design', d.lumped ? 'Parts' : 'Dimensions'], ['perf', 'Performance'], ['tol', 'Tolerance'], ['how', 'How it was calculated'], ['src', 'Limits and sources']];
+    const TABS = [['design', d.lumped ? 'Parts' : 'Dimensions'], ['perf', 'Performance'], ['what', 'What if?'], ['tol', 'Tolerance'], ['how', 'How it was calculated'], ['src', 'Limits and sources']];
     const meta = [`${band(cfg)} (${num(cfg.f2 / cfg.f1)}:1)`, `centre ${fmtF(d.f0, 4)}`, `Z₀ ${num(cfg.z0)} Ω`, d.lumped ? `${nParts} parts` : cfg.tech === 'ms' ? `microstrip, εr ${cfg.sub.er}, h ${cfg.sub.h} mm` : `stripline, εr ${cfg.sub.er}, b ${cfg.sub.b} mm`];
     sheet.innerHTML = `
 <section class="card">
   <div class="head">
     <div><h1>${title()}</h1><div class="meta">${meta.map(m => `<span>${m}</span>`).join('')}</div>
-      <div class="row" style="margin-top:10px"><button type="button" class="btn" id="share">Copy link to this design</button><span class="hint" id="share-msg" aria-live="polite"></span></div></div>
+      <div class="row noprint" style="margin-top:10px"><button type="button" class="btn" id="share">Copy link to this design</button><button type="button" class="btn" id="print">Print or save as PDF</button><span class="hint" id="share-msg" aria-live="polite"></span></div>${printInputs()}</div>
     ${status}
   </div>
   <div class="tiles">${tiles.map(t => `<div class="tile"><span class="k">${t[0]}</span><span class="v">${t[1]}<small>${t[2]}</small></span><span class="t">${t[3]}</span></div>`).join('')}</div>
@@ -1852,6 +2012,7 @@ ${diag}
   <div class="tabs" role="tablist">${TABS.map(([k, n]) => `<button type="button" role="tab" id="tab-${k}" aria-controls="pane-${k}" aria-selected="${tab === k}">${n}</button>`).join('')}</div>
 
   <div class="panel-body" id="pane-design" role="tabpanel" ${tab === 'design' ? '' : 'hidden'}>
+    <h2 class="ponly ptitle">${d.lumped ? 'Parts' : 'Dimensions'}</h2>
     <div class="blk"><h3><span class="grow">Schematic</span><button type="button" class="btn" id="copy">Copy ${d.lumped ? 'parts' : 'dimensions'} list</button></h3>
       <div class="schem scroll">${schematic()}</div></div>
     ${d.lumped ? '' : (() => { st.layoutNote = ''; const L = layoutSvg(); return `<div class="blk"><h3>Board layout, to scale</h3>
@@ -1859,7 +2020,7 @@ ${diag}
       <div class="board">${L.svg}</div>
       <p class="note">A preview, not a finished layout: folds are drawn square, ${d.circuit === 'wilkinson' ? 'the resistor is a 0603 chip across the gap, ' : ''}and junction and bend effects are not corrected. Mitre the corners and check the layout in an EM simulator before ordering.${st.layoutNote ? ' ' + st.layoutNote : ''}</p></div>`; })()}
     <div class="blk"><h3><span class="grow">${d.lumped ? 'Parts to buy' : 'Track sizes'}</span>${d.lumped ? `<label class="check"><input type="checkbox" id="showall" ${showAll ? 'checked' : ''}><span>Compare with formula values</span></label>` : ''}</h3>${partsTable()}</div>
-    <div class="blk"><h3>Open it in Qucs-S</h3>
+    <div class="blk noprint"><h3>Open it in Qucs-S</h3>
       <p class="sub">A ready-to-run schematic with every part, the ports, an S-parameter sweep and a plot. Made for Qucs-S 26. ${d.lumped ? 'Parts are ideal (no Q losses).' : cfg.tech === 'ms' ? '“Ideal lines” checks the design itself; “Real board” uses microstrip lines on your substrate.' : 'Stripline is exported as ideal lines.'}</p>
       <div class="row">
         <button type="button" class="btn" id="qx-ideal">Download${d.lumped ? '' : ' ideal lines'} (.sch)</button><button type="button" class="btn" id="qc-ideal">Copy</button>
@@ -1869,9 +2030,10 @@ ${diag}
   </div>
 
   <div class="panel-body" id="pane-perf" role="tabpanel" ${tab === 'perf' ? '' : 'hidden'}>
-    <div class="blk"><h3>Compare with your measurement</h3>
+    <h2 class="ponly ptitle">Performance</h2>
+    <div class="blk${meas ? '' : ' noprint'}"><h3>Compare with your measurement</h3>
       <p class="sub">Load a Touchstone file from your VNA or simulator (Qucs-S, ADS, Sonnet). It is drawn as dotted lines on both charts. ${wilk ? 'A 3-port file' : 'A 4-port file'} gives every curve; a 2-port file gives the pair you measured. Port order: 1 input, 2 ${wilk ? 'output 1' : 'through'}, 3 ${wilk ? 'output 2' : 'coupled'}${wilk ? '' : ', 4 isolated'}. The file stays in your browser.</p>
-      <div class="row"><label class="btn" for="measfile">Choose .s2p / .s3p / .s4p file</label><input type="file" id="measfile" accept=".s2p,.s3p,.s4p,.S2P,.S3P,.S4P" hidden>
+      <div class="row noprint"><label class="btn" for="measfile">Choose .s2p / .s3p / .s4p file</label><input type="file" id="measfile" accept=".s2p,.s3p,.s4p,.S2P,.S3P,.S4P" hidden>
         ${meas ? `<span class="hint">${meas.name} · ${meas.n}-port · ${meas.f.length} points, ${fmtF(meas.f[0])}–${fmtF(meas.f[meas.f.length - 1])}</span><button type="button" class="btn" id="measclear">Remove</button>` : ''}</div>
       ${meas && meas.n === 2 ? `<label class="mini" style="margin-top:10px;max-width:360px">This 2-port file measured<select id="measmode">${MODES[wilk ? 'wilkinson' : 'hybrid'].map(([k, n]) => `<option value="${k}" ${measMode === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>` : ''}
       ${measErr ? `<p class="note" style="color:var(--bad)">${measErr}</p>` : ''}
@@ -1888,7 +2050,10 @@ ${diag}
 
   </div>
 
+  <div class="panel-body noprint" id="pane-what" role="tabpanel" ${tab === 'what' ? '' : 'hidden'}>${whatPane()}</div>
+
   <div class="panel-body" id="pane-tol" role="tabpanel" ${tab === 'tol' ? '' : 'hidden'}>
+    <h2 class="ponly ptitle">Tolerance</h2>
     <div class="blk"><div class="yield"><div class="big">${Math.round(100 * mc.yield)}<small>%</small></div>
       <div><p><b>${Math.round(mc.yield * mc.runs)} of ${mc.runs} simulated builds meet your ${spec.rl} dB target</b> when every part is picked at random inside its tolerance (${tolText}).</p></div></div></div>
     <div class="blk"><h3>19 builds in 20 are at least this good</h3>
@@ -1899,14 +2064,15 @@ ${diag}
         <tr><td>${d.unequal ? 'Split error' : 'Output imbalance'}</td><td class="n">${mc.p95.imb.toFixed(2)} dB</td></tr>
         ${wilk ? '' : `<tr><td>Phase error</td><td class="n">${mc.p95.phErr.toFixed(1)}°</td></tr>`}
       </tbody></table></div>
-      <p class="note">Change the tolerances under “Parts and tolerances” in the inputs.</p></div>
+      <p class="note noprint">Change the tolerances under “Parts and tolerances” in the inputs.</p></div>
   </div>
 
   <div class="panel-body" id="pane-how" role="tabpanel" ${tab === 'how' ? '' : 'hidden'}>
+    <h2 class="ponly ptitle">How it was calculated</h2>
     <ol class="steps">${steps()}</ol>
   </div>
 
-  <div class="panel-body" id="pane-src" role="tabpanel" ${tab === 'src' ? '' : 'hidden'}>
+  <div class="panel-body noprint" id="pane-src" role="tabpanel" ${tab === 'src' ? '' : 'hidden'}>
     <div class="cols fine">
       <div><h3>Not modelled</h3><ul>
         <li>Pad, via and track parasitics, and the connector launch.</li>
@@ -1930,7 +2096,8 @@ ${diag}
       </ul></div>
     </div>
   </div>
-</section>`;
+</section>
+<p class="ponly pfoot">Made with RF Coupler Designer · ${new Date().toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })} · open this exact design: ${shareUrl().replace(/&/g, '&amp;')}</p>`;
     // charts
     const sw = st.sw, mk = (src, ghost) => keys.map((k, i) => ({ cls: 'c' + (i + 1), name: names[i].replace(/ \(.*/, ''), data: src[k], ghost }));
     const zs = (src, ghost) => splitKeys.map((k, i) => ({ cls: 'c' + (i + 1), name: splitNames[i].replace(/ \(.*/, ''), data: src[k], ghost }));
@@ -1944,6 +2111,15 @@ ${diag}
     charts.push({ id: 'ch-main', h: 300, freqs: st.freqs, band: [cfg.f1, cfg.f2], y0: -40, y1: 0, step: 10, spec: -spec.rl, dec: 1, title: 'Match and isolation against frequency, in dB', series: (overlay ? mk(sw.formula, 1) : []).concat(mk(sw.use), mm) });
     charts.push({ id: 'ch-zoom', h: 200, freqs: st.freqs, band: [cfg.f1, cfg.f2], y0: zy0, y1: zy1, step: zstep, spec: null, dec: 2, title: 'Power to each output against frequency, in dB', series: (overlay ? zs(sw.formula, 1) : []).concat(zs(sw.use), mz) });
     if (tab === 'perf')     charts.forEach(drawChart);
+    if (tab === 'what') whatUpdate();
+    let wraf = 0;
+    $('pane-what').addEventListener('input', e => { const k = e.target.dataset && e.target.dataset.k; if (k == null) return;
+      if (k === 'all') st.wi.all = +e.target.value; else st.wi.pct[+k] = +e.target.value; st.wi.last = k === 'all' ? 'all' : +k;
+      cancelAnimationFrame(wraf); wraf = requestAnimationFrame(whatUpdate); });
+    $('wi-reset').addEventListener('click', () => { st.wi = { pct: {}, all: 0, last: null }; $('pane-what').querySelectorAll('input[type=range]').forEach(r => { r.value = 0; }); whatUpdate(); });
+    $('print').addEventListener('click', () => { const msg = $('share-msg'); msg.textContent = 'If no print window opens, use the GitHub site and press Ctrl+P (⌘P on a Mac).';
+      setTimeout(() => { if (msg.textContent.startsWith('If no print')) msg.textContent = ''; }, 7000);
+      printPrep(); setTimeout(() => { try { window.print(); } catch (e) {} setTimeout(printDone, 400); }, 60); });
     $('ovl').addEventListener('change', e => { overlay = e.target.checked; render(); });
     $('share').addEventListener('click', () => {
       const url = shareUrl(), msg = $('share-msg');
@@ -1967,6 +2143,7 @@ ${diag}
       sheet.querySelectorAll('.tabs button').forEach(x => x.setAttribute('aria-selected', x === bt));
       sheet.querySelectorAll('[role=tabpanel]').forEach(p => { p.hidden = p.id !== 'pane-' + tab; });
       if (tab === 'perf') charts.forEach(drawChart);
+      if (tab === 'what') whatUpdate();
     }));
     $('copy').addEventListener('click', e => {
       const txt = `${title()} — ${TECH[cfg.tech]}, ${band(cfg)}, Z0 ${num(cfg.z0)} ohm\n` + d.params.map((p, i) => p.kind === 'Z'
