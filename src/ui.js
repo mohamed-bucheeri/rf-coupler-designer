@@ -1333,6 +1333,9 @@ ${diag}
   const changed = () => { syncForm(); saveForm(); writeHash(); clearTimeout(deb); deb = setTimeout(compute, 180); };
   $('preset').addEventListener('change', () => { const p = PRESETS[$('preset').value]; if (p) { $('er').value = p[0]; $('tand').value = p[1]; $('h').value = p[2]; $('t').value = p[3]; } });
   ['er', 'tand', 'h', 't'].forEach(id => $(id).addEventListener('input', () => { if (radio('tech') === 'ms') $('preset').value = 'custom'; }));
+  // ready-made examples: each is a share-link code; loading one fills the whole form
+  $('example').addEventListener('change', e => { e.stopPropagation(); const c = e.target.value; if (!c) return; applyLink('d-' + c); e.target.value = ''; tab = 'design'; syncForm(); saveForm(); writeHash(); compute(); });
+  $('example').addEventListener('input', e => e.stopPropagation());
   $('form').addEventListener('input', changed); $('form').addEventListener('change', changed);
   $('form').addEventListener('submit', e => e.preventDefault());
   if (!applyLink(location.hash.slice(1))) loadForm();
