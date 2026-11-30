@@ -14,6 +14,8 @@ Built by Mohamed Bucheeri, Communications and Networks Engineering, Bahrain Poly
 | Branch-line 90° hybrid, 1, 2 or 3 sections (2, 3 or 4 branches) | L and C parts, microstrip, stripline |
 | Rat-race 180° hybrid | L and C parts, microstrip, stripline |
 
+All three also take an **unequal power split** (for example output 1 gets 3 dB more than output 2), from −10 to +10 dB, as a single-section design.
+
 For each design it shows:
 
 - **Summary first:** pass or miss against your target, the key numbers, and anything that needs attention. Details sit in tabs: Parts, Performance, Tolerance, How it was calculated, Limits and sources.
@@ -35,6 +37,7 @@ The textbook way to make a lumped Wilkinson (replace each quarter-wave line with
 - **Simulator:** nodal admittance (Y-matrix) analysis of the whole circuit, giving full S-parameters at each frequency. Inductor and capacitor Q are included as series and parallel losses.
 - **Lines:** Hammerstad–Jensen microstrip model with Kirschning–Jansen dispersion and conductor and dielectric loss; Cohn's exact stripline formula, with Wheeler's finite-thickness correction.
 - **Multi-section Wilkinson:** line impedances by equal-ripple band search; two-section resistors from Cohn's closed-form design; three-section resistors by minimax search.
+- **Unequal split:** Wilkinson arms Z₀·√((1+K²)/K³) and K²·that, resistor Z₀·(K+1/K) and quarter-wave output transformers (Pozar); branch-line through arms Z₀·√(1−c²) and branches Z(through)/c; rat-race arms alternating Z₀·√(1+k²) and Z₀·√(1+k²)/k, lower impedance next to the stronger output. Each was checked by simulation for exact split, match and isolation at f₀.
 - **Multi-section branch-line:** symmetric ladder of quarter-wave sections; impedances by minimax search over the band (match, isolation, amplitude balance, 90° phase), starting from the exact three-branch solution (Z₀, Z₀·(1+√2), Z₀·√2), with branches capped at 3·Z₀ so they stay buildable.
 - **Optimiser:** differential evolution, minimising the worst in-band return loss, isolation, amplitude imbalance and phase error.
 - **Standard values:** E12/E24/E96 rounding, then a neighbour search that keeps any swap improving the worst in-band point.

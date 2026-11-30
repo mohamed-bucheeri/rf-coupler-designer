@@ -30,8 +30,9 @@
     const mult = { kHz: 1e3, MHz: 1e6, GHz: 1e9 }[$('funit').value];
     return {
       circuit: radio('circuit'), tech: radio('tech'), f1: val('f1') * mult, f2: val('f2') * mult, z0: val('z0'),
-      sections: +radio('sections'), cells: +radio('cells'), optimise: $('opt').checked,
-      spec: { rl: val('spec'), imb: 0.5, ph: 5 },
+      sections: (val('split') || 0) !== 0 && radio('circuit') !== 'ratrace' ? 1 : +radio('sections'), cells: +radio('cells'), optimise: $('opt').checked,
+      split: val('split') || 0,
+      spec: { rl: val('spec'), imb: 0.5, ph: 5, split: val('split') || 0 },
       sub: { er: val('er'), tand: val('tand'), h: val('h'), b: val('b'), t: val('t'), wmin: val('wmin') },
       parts: { lcSeries: $('lcSeries').value, rSeries: $('rSeries').value, qL: val('qL'), qC: val('qC') },
       tol: { L: val('tolL') / 100, C: val('tolC') / 100, R: val('tolR') / 100, er: val('tolEr'), w: val('tolW') / 100 }
@@ -39,6 +40,7 @@
   }
   function problem(c) {
     const pos = v => isFinite(v) && v > 0;
+    if (!isFinite(c.split) || Math.abs(c.split) > 10) return 'Enter a power split between −10 and 10 dB. Beyond that the line impedances cannot be built.';
     if (!pos(c.f1) || !pos(c.f2)) return 'Enter both ends of the frequency band as positive numbers.';
     if (c.f2 <= c.f1) return 'The band must end at a higher frequency than it starts. Swap the two values.';
     if (c.f2 / c.f1 > 8) return 'This band is wider than 8:1. None of these circuits can cover it. Try a narrower band.';
@@ -55,6 +57,11 @@
   function syncForm() {
     const circuit = radio('circuit'), tech = radio('tech'), lumped = tech === 'lumped';
     $('row-sections').hidden = circuit === 'ratrace';
+    const sp = parseFloat($('split').value) || 0, uneq = sp !== 0;
+    $('split-hint').textContent = (circuit === 'wilkinson' ? 'How many dB more power output 1 gets than output 2.' : circuit === 'branchline' ? 'How many dB more power the through port gets than the coupled port.' : 'How many dB more power output A gets than output B.') + ' 0 means an equal split; negative values favour the other output.';
+    document.querySelectorAll('input[name=sections]').forEach(e => { e.disabled = uneq; });
+    $('row-sections').style.opacity = uneq ? .55 : '';
+    if (uneq && circuit !== 'ratrace') { $('sec-hint').textContent = 'An unequal split uses one section in this version.'; return; }
     $('sec-hint').textContent = circuit === 'branchline'
       ? 'Sections along each through line. 1 is the classic 4-arm square (2 branches), 2 adds a third branch, 3 a fourth. More sections cover a wider band but need very thin, high-impedance branches.'
       : 'More sections cover a wider band, with more parts and a little more loss.';
@@ -84,7 +91,7 @@
   /* ---------- shareable links: the whole form in the address (#d-...) ---------- */
   // Fixed order. Radios by name, the rest by id. Only letters, digits and hyphens, so the link
   // survives everywhere (dots become "p": 2.5 -> 2p5).
-  const LINK = ['r:circuit', 'r:tech', 'r:sections', 'r:cells', 'opt', 'f1', 'f2', 'funit', 'z0', 'spec', 'preset', 'er', 'tand', 'h', 'b', 't', 'wmin', 'lcSeries', 'rSeries', 'qL', 'qC', 'tolL', 'tolC', 'tolR', 'tolEr', 'tolW'];
+  const LINK = ['r:circuit', 'r:tech', 'r:sections', 'r:cells', 'opt', 'f1', 'f2', 'funit', 'z0', 'spec', 'preset', 'er', 'tand', 'h', 'b', 't', 'wmin', 'lcSeries', 'rSeries', 'qL', 'qC', 'tolL', 'tolC', 'tolR', 'tolEr', 'tolW', 'split'];
   const SITE = 'https://mohamed-bucheeri.github.io/rf-coupler-designer/';
   const PRE = { 'fr4-16': 'a', 'fr4-08': 'b', jlc4: 'c', ro4350: 'd', custom: 'e' };
   const enc = v => String(v).trim().replace(/^-/, 'm').replace(/\./g, 'p').replace(/[^A-Za-z0-9]/g, '');
@@ -451,13 +458,13 @@ ${diag}
       [yt, yb].forEach((y, br) => {
         let x = xs;
         for (let k = 0; k < N; k++) for (let c = 0; c < m; c++) {
-          s.comp(x, y, x + cw, y, lum ? 'ind' : 'tl', (lum ? 'L' : 'TL') + (k + 1), br ? -1 : 1); x += cw;
-          if (lum) { s.shunt(x, y, br ? DN : UP, 'cap', c === m - 1 ? 'C' + (k + 1) : 'C' + (k + 1) + 'm'); }
+          s.comp(x, y, x + cw, y, lum ? 'ind' : 'tl', d.wlab ? d.wlab.L[br][k] : (lum ? 'L' : 'TL') + (k + 1), br ? -1 : 1); x += cw;
+          if (lum) { s.shunt(x, y, br ? DN : UP, 'cap', d.wlab ? (c === m - 1 ? d.wlab.C[br][k] : d.wlab.Cm[br][k]) : c === m - 1 ? 'C' + (k + 1) : 'C' + (k + 1) + 'm'); }
           s.dot(x, y);
         }
         s.port(x, y, RT, 'Output ' + (br + 1));
       });
-      for (let k = 0; k < N; k++) { const x = xs + (k + 1) * m * cw; s.comp(x, yt, x, yb, 'res', 'R' + (k + 1), -1); }
+      for (let k = 0; k < N; k++) { if (d.rAfter && !d.rAfter[k]) continue; const x = xs + (k + 1) * m * cw; s.comp(x, yt, x, yb, 'res', 'R' + (k + 1), -1); }
       s.ext(0, yb + (lum ? 62 : 20));
     } else if (d.circuit === 'branchline') {
       const N = d.N, Gs = Math.ceil(N / 2), Gb = Math.floor(N / 2) + 1, gs = k => Math.min(k, N - 1 - k), gb = j => Math.min(j, N - j);
@@ -484,11 +491,12 @@ ${diag}
       for (let a = 0; a < 3; a++) for (let c = 0; c < m; c++) {
         const px = xn[a] + A * c / m, qx = xn[a] + A * (c + 1) / m;
         s.comp(px, y, qx, y, 'ind', a === 1 ? 'L2' : 'L1');
-        if (c < m - 1) { s.shunt(qx, y, DN, 'cap', 'C3'); s.dot(qx, y); }
+        if (c < m - 1) { s.shunt(qx, y, DN, 'cap', d.unequal && a === 1 ? 'C4' : 'C3'); s.dot(qx, y); }
       }
       xn.forEach((x, i) => { s.dot(x, y); s.port(x, y, UP, order[i]); });
       s.shunt(xn[1], y, DN, 'cap', 'C1'); s.shunt(xn[2], y, DN, 'cap', 'C1');
-      if (m > 1) { s.shunt(xn[0], y, DN, 'ind', 'L3'); s.shunt(xn[3], y, DN, 'ind', 'L3'); }
+      const px = d.params.find(p => /at ports 2 and 4/.test(p.role));
+      if (px) { s.shunt(xn[0], y, DN, px.kind === 'L' ? 'ind' : 'cap', px.des); s.shunt(xn[3], y, DN, px.kind === 'L' ? 'ind' : 'cap', px.des); }
       const yl = y + 96, xl = xn[0] - 44, xr = xn[3] + 44, xm = (xl + xr) / 2;
       s.wire([xn[0], y], [xl, y], [xl, yl], [xm - 40, yl]); s.comp(xm - 40, yl, xm + 40, yl, 'cap', 'C2', -1); s.wire([xm + 40, yl], [xr, yl], [xr, y], [xn[3], y]);
       s.ext(xr + 10, yl + 26);
@@ -501,7 +509,7 @@ ${diag}
         s.text(x + 42 * ca + (ca < -0.3 ? -4 : ca > 0.3 ? 4 : 0), y + 42 * sa + 4, name, ca < -0.3 ? 'end' : ca > 0.3 ? 'start' : 'middle', 'p');
       });
       [150, 90, 30].forEach(a => s.text(cx + (r - 24) * Math.cos(a * Math.PI / 180), cy - (r - 24) * Math.sin(a * Math.PI / 180) + 4, 'λ/4', 'middle', 'q'));
-      s.text(cx, cy + r - 20, '3λ/4', 'middle', 'q'); s.text(cx, cy + 6, 'TL1', 'middle');
+      s.text(cx, cy + r - 20, '3λ/4', 'middle', 'q'); s.text(cx, cy + 6, d.unequal ? 'TL1 · TL2 · TL3' : 'TL1', 'middle');
       s.ext(cx + r + 150, cy + r + 20);
     }
     return s.svg();
@@ -546,8 +554,14 @@ ${diag}
 
   /* ---------- text blocks ---------- */
   const TECH = { lumped: 'Lumped L-C', ms: 'Microstrip', sl: 'Stripline' };
+  // names of the two outputs and the ideal loss to each for the chosen split
+  function outNames() { const c = st.d.circuit; return c === 'wilkinson' ? ['output 1', 'output 2'] : c === 'branchline' ? ['through', 'coupled'] : ['output A', 'output B']; }
+  function theOut(i) { const n = outNames()[i]; return st.d.circuit === 'wilkinson' ? n : 'the ' + n; }
+  function idealLoss() { const r = Math.pow(10, -(st.d.split || 0) / 10); return [10 * Math.log10(1 + r), 10 * Math.log10(1 + 1 / r)]; }
   function title() {
     const { d } = st;
+    const tail = d.unequal ? `, ${num(Math.abs(d.split))} dB unequal split` : '';
+    if (d.unequal) return (d.circuit === 'wilkinson' ? 'Wilkinson power divider' : d.circuit === 'branchline' ? 'Branch-line 90° hybrid' : 'Rat-race 180° hybrid') + tail;
     return d.circuit === 'wilkinson' ? (d.N > 1 ? d.N + '-section ' : '') + 'Wilkinson power divider' : d.circuit === 'branchline' ? (d.N > 1 ? d.N + '-section branch-line 90° hybrid' : 'Branch-line 90° hybrid') : 'Rat-race 180° hybrid';
   }
   function notices() {
@@ -555,7 +569,8 @@ ${diag}
     const f0 = d.f0, ratio = cfg.f2 / cfg.f1, bw = 100 * (cfg.f2 - cfg.f1) / f0;
     if (!sum.use.pass && !st.busy) {
       const fixes = [];
-      if (d.circuit !== 'ratrace' && d.N < 3) fixes.push(`add a section (try ${d.N + 1})`);
+      if (d.circuit !== 'ratrace' && d.N < 3 && !d.unequal) fixes.push(`add a section (try ${d.N + 1})`);
+      if (d.unequal) fixes.push('use a smaller split');
       if (d.lumped && d.m === 1) fixes.push('use 2 L-C cells per quarter-wave');
       if (d.lumped && !cfg.optimise) fixes.push('turn the optimiser on');
       fixes.push('narrow the band', `accept a ${Math.max(3, Math.floor(spec.rl - sum.use.viol))} dB target`);
@@ -596,7 +611,13 @@ ${diag}
     const { d, cfg, sum, spec } = st, z0 = cfg.z0, f0 = d.f0, o = [], S = (h, tg, body) => o.push(`<li><div><h3>${h} ${tg}</h3>${body}</div></li>`);
     const w0 = 2 * Math.PI * f0, th = 90 / d.m;
     S('Centre frequency', tag('Formula'), `<p>Everything is designed at the middle of your band.</p><div class="eq">f₀ = (f₁ + f₂) / 2 = ${fmtF(f0, 4)} &nbsp;&nbsp; ω₀ = 2π·f₀ = ${sci(w0)} rad/s</div>`);
-    if (d.circuit === 'wilkinson') {
+    const dSplit = d.split || 0, pr = Math.pow(10, dSplit / 10);
+    if (d.unequal) S('Turn the split into a power ratio', tag('Formula'), `<p>A split of ${num(dSplit)} dB means ${theOut(0)} gets 10^(${num(dSplit)}/10) = ${num(pr, 4)} times the power of ${theOut(1)}.</p><div class="eq">${outNames()[0]}: ${num(100 * pr / (1 + pr), 3)}% of the power (${idealLoss()[0].toFixed(2)} dB) &nbsp;&nbsp; ${outNames()[1]}: ${num(100 / (1 + pr), 3)}% (${idealLoss()[1].toFixed(2)} dB)</div>`);
+    if (d.circuit === 'wilkinson' && d.unequal) {
+      const P = d.proto;
+      S('Arm impedances and resistor', tag('Formula') + ' ' + tag('Pozar', 1), `<p>With K² = P(output 2) / P(output 1) = ${num(P.K * P.K, 4)}, the arm to the stronger output gets the lower impedance, so more current flows that way. The resistor is chosen so the outputs stay isolated.</p><div class="eq">Z(arm to output 2) = Z₀·√((1+K²)/K³) = ${num(P.Z03, 4)} Ω &nbsp;&nbsp; Z(arm to output 1) = K²·Z(arm 2) = ${num(P.Z02, 4)} Ω</div><div class="eq">R = Z₀·(K + 1/K) = ${num(P.R, 4)} Ω</div>`);
+      S('Output transformers', tag('Formula'), `<p>The arms leave output 1 at Z₀·K = ${num(z0 * P.K, 4)} Ω and output 2 at Z₀/K = ${num(z0 / P.K, 4)} Ω. A quarter-wave transformer on each brings them back to Z₀, using the geometric mean.</p><div class="eq">Z(transformer 1) = √(Z₀·K·Z₀) = ${num(P.Zt2, 4)} Ω &nbsp;&nbsp; Z(transformer 2) = √(Z₀/K·Z₀) = ${num(P.Zt3, 4)} Ω</div>`);
+    } else if (d.circuit === 'wilkinson') {
       const P = d.proto, N = d.N;
       if (N === 1) {
         S('Line impedance and resistor', tag('Formula'), `<p>Each branch must turn the ${num(2 * z0)} Ω it sees at the input (two branches in parallel make ${num(z0)} Ω) into ${num(z0)} Ω at its output. One quarter-wave line does that when its impedance is the geometric mean. In odd mode each output sees half the resistor, so R/2 = Z₀.</p><div class="eq">Z = √2 · Z₀ = ${num(P.Z[0], 4)} Ω &nbsp;&nbsp; R = 2 · Z₀ = ${num(P.R[0])} Ω</div>`);
@@ -605,6 +626,9 @@ ${diag}
         if (N === 2) S('Isolation resistors', tag('Formula') + ' ' + tag('Cohn 1968', 1), `<p>Two resistors share the job, so neither is simply 2·Z₀. Cohn’s closed-form design gives both from the line impedances and the bandwidth (z₁ = Z₂/Z₀ is the output-side line, z₂ = Z₁/Z₀ the input-side line):</p><div class="eq">φ = 90° · [1 − (1/√2)·(f₂/f₁ − 1)/(f₂/f₁ + 1)] = ${num(P.info.phi, 4)}°</div><div class="eq">r = 2·z₁·z₂ / √[(z₁+z₂)·(z₂ − z₁·cot²φ)] = ${num(P.R[0] / z0, 4)} &nbsp;→&nbsp; R1 = r·Z₀ = ${num(P.R[0], 4)} Ω &nbsp;(between the sections)</div><div class="eq">R2 = Z₀ · 2·r·(z₁+z₂) / [r·(z₁+z₂) − 2·z₂] = ${num(P.R[1], 4)} Ω &nbsp;(across the outputs)</div>`);
         else S('Isolation resistors', tag('Band search'), `<p>There is no closed formula for three resistors. Cohn himself had none. They were found by search: the three values that give the best worst-case output match and isolation across your band, with ideal lines.</p><div class="eq">${P.R.map((r, k) => `R${k + 1} = ${num(r, 4)} Ω`).join(' &nbsp;&nbsp; ')} &nbsp;&nbsp; (R${N} is across the outputs)</div>`);
       }
+    } else if (d.circuit === 'branchline' && d.unequal) {
+      const c = d.proto.c;
+      S('Line impedances', tag('Formula'), `<p>The coupled port gets a voltage fraction c = 1/√(1 + 10^(${num(dSplit)}/10)) = ${num(c, 4)}. The through arms carry the rest, and the branch arms set how much couples across.</p><div class="eq">Z(through) = Z₀·√(1 − c²) = ${num(d.proto.Za, 4)} Ω &nbsp;&nbsp; Z(branch) = Z(through) / c = ${num(d.proto.Zb, 4)} Ω</div><p>Check: 1/Z(through)² − 1/Z(branch)² = 1/Z₀², the condition for a matched input.</p>`);
     } else if (d.circuit === 'branchline' && d.N === 1) {
       S('Line impedances', tag('Formula'), `<p>A square of four quarter-wave lines. The two through arms are lower impedance than the system, the two branch arms equal it. That combination cancels the reflection at the input and at the isolated port.</p><div class="eq">Z(through) = Z₀ / √2 = ${num(d.proto.Za, 4)} Ω &nbsp;&nbsp; Z(branch) = Z₀ = ${num(d.proto.Zb, 4)} Ω</div>`);
     } else if (d.circuit === 'branchline') {
@@ -613,22 +637,23 @@ ${diag}
       if (N === 2) S('Where the search starts', tag('Formula'), `<p>The three-branch coupler has an exact solution at f₀: through sections of Z₀, outer branches of Z₀·(1+√2) and a middle branch of Z₀·√2. It gives a perfect 3 dB, 90° split at the centre frequency.</p><div class="eq">Z(through) = ${num(z0)} Ω &nbsp;&nbsp; Z(outer branches) = ${num(z0 * (1 + Math.SQRT2), 4)} Ω &nbsp;&nbsp; Z(middle branch) = ${num(z0 * Math.SQRT2, 4)} Ω</div>`);
       S('Line impedances for your band', tag('Band search'), `<p>There is no simple formula for ${N === 2 ? 'the widest-band' : 'a four-branch'} design, so the impedances were found by search with ideal lines: the set that gives the best worst-case input match, isolation, amplitude balance and 90° phase across ${band(cfg)}. Branches were capped at 3·Z₀ (${num(3 * z0)} Ω), because thinner tracks cannot be made reliably. Top and bottom, and left and right, stay symmetric.</p><div class="eq">${P.Zs.map((z, k) => `${'TL' + (k + 1)} (through) = ${num(z, 4)} Ω`).join(' &nbsp;&nbsp; ')}</div><div class="eq">${P.Zb.map((z, j) => `${'TL' + (P.Zs.length + j + 1)} (${j === 0 ? 'outer branches' : 2 * j === N ? 'middle branch' : 'inner branches'}) = ${num(z, 4)} Ω`).join(' &nbsp;&nbsp; ')}</div>${P.Zb.some(z => z >= 2.99 * z0) ? `<p>The branches hit the ${num(3 * z0)} Ω cap. With equal 3 dB coupling, a ${N}-section design wants even higher branch impedances, which is why designs with this many branches are rare.</p>` : ''}`);
     } else {
+      if (d.unequal) S('Ring impedances', tag('Formula'), `<p>With a voltage ratio k = 10^(−${num(dSplit)}/20) = ${num(Math.pow(10, -dSplit / 20), 4)}, the arms next to the stronger output get the lower impedance. The two values alternate round the ring.</p><div class="eq">Z(arms 2-1 and 3-4) = Z₀·√(1+k²) = ${num(d.proto.Zx, 4)} Ω &nbsp;&nbsp; Z(arm 1-3 and the 3λ/4 arm) = Z₀·√(1+k²)/k = ${num(d.proto.Zy, 4)} Ω</div>`); else
       S('Ring impedance', tag('Formula'), `<p>A ring one and a half wavelengths around. Three arms are a quarter-wave long and one is three quarter-waves. From the sum port the two paths to each output differ by nothing, and the two paths to the difference port differ by half a wavelength, so they cancel there.</p><div class="eq">Z(ring) = √2 · Z₀ = ${num(d.proto.Zr, 4)} Ω</div>`);
     }
     if (d.lumped) {
-      const zs = d.circuit === 'wilkinson' ? d.proto.Z.map((z, k) => [z, 'section ' + (k + 1)]) : d.circuit === 'branchline' ? (d.N === 1 ? [[d.proto.Za, 'through arm'], [d.proto.Zb, 'branch arm']] : d.proto.Zs.map((z, k) => [z, 'through section ' + (k + 1)]).concat(d.proto.Zb.map((z, j) => [z, 'branch ' + (j + 1)]))) : [[d.proto.Zr, 'each arm']];
+      const zs = d.circuit === 'wilkinson' && d.unequal ? [[d.proto.Z02, 'arm to output 1'], [d.proto.Zt2, 'transformer 1'], [d.proto.Z03, 'arm to output 2'], [d.proto.Zt3, 'transformer 2']] : d.circuit === 'ratrace' && d.unequal ? [[d.proto.Zx, 'arms 2-1, 3-4'], [d.proto.Zy, 'arm 1-3']] : d.circuit === 'wilkinson' ? d.proto.Z.map((z, k) => [z, 'section ' + (k + 1)]) : d.circuit === 'branchline' ? (d.N === 1 ? [[d.proto.Za, 'through arm'], [d.proto.Zb, 'branch arm']] : d.proto.Zs.map((z, k) => [z, 'through section ' + (k + 1)]).concat(d.proto.Zb.map((z, j) => [z, 'branch ' + (j + 1)]))) : [[d.proto.Zr, 'each arm']];
       S('Swap each line for inductors and capacitors', tag('Formula'), `<p>A line of impedance Z and electrical length θ behaves, at f₀, exactly like one series inductor with a shunt capacitor at each end (a π-cell). Here θ = 90° / ${d.m} = ${num(th)}° per cell.</p><div class="eq">L = Z · sin θ / ω₀ &nbsp;&nbsp;&nbsp; C(each end) = tan(θ/2) / (ω₀ · Z)</div>${zs.map(([z, nm]) => `<div class="eq">${nm}: L = ${num(z, 4)} × ${num(Math.sin(th * Math.PI / 180), 4)} / ${sci(w0)} = ${fmtL(z * Math.sin(th * Math.PI / 180) / w0)} &nbsp;&nbsp; C = ${fmtC(Math.tan(th * Math.PI / 360) / (w0 * z))}</div>`).join('')}${d.circuit === 'ratrace' ? `<p>The 3λ/4 arm is replaced by a high-pass cell (a series capacitor of 1/(ω₀·Z) with shunt inductors), which gives the same phase with one part. ${d.m === 1 ? 'Its shunt inductors resonate with the shunt capacitors at ports 2 and 4, so both are left out.' : 'Its shunt inductors combine with the shunt capacitors at ports 2 and 4 into one inductor each (L3).'}</p>` : ''}`);
       S('Add up capacitors that share a node', tag('Formula'), `<p>Capacitors to ground at the same point are in parallel, so their values add. That is why the parts list has fewer capacitors than the cell count suggests.</p><div class="eq">${d.params.map((p, i) => p.kind === 'C' ? `${p.des} = ${fmtC(st.formula[i])}` : null).filter(Boolean).join(' &nbsp;&nbsp; ')}</div>`);
       S('Test the formula values across your band', tag('Simulation'), `<p>The circuit was simulated at 41 frequencies from ${band(cfg)} with ideal parts. Worst input match ${dBs(sum.formula.s11)} dB, worst isolation ${dBs(sum.formula.iso)} dB. ${sum.formula.pass ? 'That meets your target, so the formula values are kept.' : `That misses your ${spec.rl} dB target.`} The formulas are exact only at f₀: the π-cells are a low-pass filter with cutoff at ${fmtF(d.cutoff)}.</p>`);
       if (st.opt) S('Optimise all values together', tag('Optimiser'), `<p>${st.optInfo.dims} values were allowed to change at once. The optimiser (differential evolution) bred a population of candidate designs for ${st.optInfo.gens} generations, simulating each across the band and keeping whichever had the best worst-case figure. Result with ideal parts: input match ${dBs(sum.opt.s11)} dB, output match ${dBs(sum.opt.s22)} dB, isolation ${dBs(sum.opt.iso)} dB${d.circuit === 'wilkinson' ? '' : `, imbalance ${sum.opt.imb.toFixed(2)} dB`}.</p><p>The values no longer follow the formulas. Typically the capacitors shrink (raising the cutoff) and the resistors trade places to keep the match.</p>`);
       S('Round to values you can buy', tag('Standard values'), `<p>Each value was rounded to the nearest ${cfg.parts.lcSeries} (L, C) or ${cfg.parts.rSeries} (R) value. Then neighbouring standard values were tried one part at a time and kept when they improved the worst in-band figure${st.refChanged ? ` (${st.refChanged} swap${st.refChanged > 1 ? 's' : ''} helped)` : ' (none helped)'}.</p>`);
-      S('Add real part losses', tag('Simulation'), `<p>The final column is simulated with inductor Q = ${cfg.parts.qL} and capacitor Q = ${cfg.parts.qC}. Each inductor gets a series resistance and each capacitor a parallel conductance:</p><div class="eq">R(series) = ω·L / Q &nbsp;&nbsp;&nbsp; G(parallel) = ω·C / Q</div><p>Loss to each output rises from the ideal 3.01 dB to ${sum.use.ilMin.toFixed(2)}–${sum.use.ilMax.toFixed(2)} dB across the band.</p>`);
+      S('Add real part losses', tag('Simulation'), `<p>The final column is simulated with inductor Q = ${cfg.parts.qL} and capacitor Q = ${cfg.parts.qC}. Each inductor gets a series resistance and each capacitor a parallel conductance:</p><div class="eq">R(series) = ω·L / Q &nbsp;&nbsp;&nbsp; G(parallel) = ω·C / Q</div><p>${d.unequal ? `Loss to ${theOut(0)}: ${sum.use.l1[0].toFixed(2)}–${sum.use.l1[1].toFixed(2)} dB (ideal ${idealLoss()[0].toFixed(2)}); to ${theOut(1)}: ${sum.use.l2[0].toFixed(2)}–${sum.use.l2[1].toFixed(2)} dB (ideal ${idealLoss()[1].toFixed(2)}).` : `Loss to each output rises from the ideal 3.01 dB to ${sum.use.ilMin.toFixed(2)}–${sum.use.ilMax.toFixed(2)} dB across the band.`}</p>`);
     } else {
       const ph = st.phys, sub = cfg.sub, ms = cfg.tech === 'ms';
       S('Track width for each impedance', tag(ms ? 'Hammerstad–Jensen model' : 'Cohn / Wheeler model'), `<p>${ms ? `The microstrip equations give impedance from width, not the other way round. So the width is found by trying values until the model returns the impedance you need (εr = ${sub.er}, h = ${sub.h} mm, copper ${sub.t} mm).` : `Stripline impedance depends on the track width and the ground-to-ground spacing (εr = ${sub.er}, b = ${sub.b} mm, copper ${sub.t} mm). The width is found by trying values until the model returns the impedance you need.`}</p>${d.params.map((p, i) => p.kind === 'Z' ? `<div class="eq">${p.des}: ${num(ph[i].Z, 4)} Ω → W = ${ph[i].W.toFixed(3)} mm${ms ? ` &nbsp;&nbsp; W/h = ${num(ph[i].W / sub.h)} &nbsp;&nbsp; ε(eff) = ${num(ph[i].eeffF, 4)}` : ''}</div>` : '').join('')}`);
       S('Line length', tag('Formula'), `<p>The wave travels slower on the board than in air by √ε(eff)${ms ? ', which depends on the width, so each line has its own wavelength' : ' = √εr, because stripline is fully inside the dielectric'}.</p><div class="eq">λ/4 = c / (4 · f₀ · √ε(eff))</div>${d.params.map((p, i) => p.kind === 'Z' ? `<div class="eq">${p.des}: λ/4 = ${fmtLen(ph[i].lamG / 4 * 1000)}</div>` : '').join('')}`);
       if (d.circuit === 'wilkinson') S('Round the resistors', tag('Standard values'), `<p>Resistors are rounded to ${cfg.parts.rSeries}, then neighbouring values are tried and kept if they improve the worst in-band figure. Use small thin-film chip resistors (0402 or 0603) so their own inductance stays low.</p>`);
-      S('Add board losses and dispersion', tag('Simulation'), `<p>The final column includes copper loss, dielectric loss (loss tangent ${sub.tand})${ms ? ' and the small rise of ε(eff) with frequency (Kirschning–Jansen)' : ''}. Line loss here is about ${num(Object.values(ph)[0].lossDbPerM * Object.values(ph)[0].lamG / 4, 2)} dB per quarter-wave. Loss to each output across the band: ${sum.use.ilMin.toFixed(2)}–${sum.use.ilMax.toFixed(2)} dB (3.01 dB is a perfect split).</p>`);
+      S('Add board losses and dispersion', tag('Simulation'), `<p>The final column includes copper loss, dielectric loss (loss tangent ${sub.tand})${ms ? ' and the small rise of ε(eff) with frequency (Kirschning–Jansen)' : ''}. Line loss here is about ${num(Object.values(ph)[0].lossDbPerM * Object.values(ph)[0].lamG / 4, 2)} dB per quarter-wave. ${d.unequal ? `Loss to ${theOut(0)}: ${sum.use.l1[0].toFixed(2)}–${sum.use.l1[1].toFixed(2)} dB (ideal ${idealLoss()[0].toFixed(2)}); to ${theOut(1)}: ${sum.use.l2[0].toFixed(2)}–${sum.use.l2[1].toFixed(2)} dB (ideal ${idealLoss()[1].toFixed(2)}).` : `Loss to each output across the band: ${sum.use.ilMin.toFixed(2)}–${sum.use.ilMax.toFixed(2)} dB (3.01 dB is a perfect split).`}</p>`);
     }
     return o.join('');
   }
@@ -647,7 +672,7 @@ ${diag}
     const ph = st.phys, lines = d.params.map((p, i) => [p, i]).filter(([p]) => p.kind === 'Z'), res = d.params.map((p, i) => [p, i]).filter(([p]) => p.kind === 'R');
     let h = `<div class="scroll"><table><thead><tr><th>Ref</th><th>Line</th><th class="n">Qty</th><th class="n">Impedance</th><th class="n use">Width</th><th class="n use">Length</th><th class="n">Loss</th></tr></thead><tbody>${lines.map(([p, i]) => {
       const q = ph[i].lamG / 4 * 1000;
-      return `<tr><td class="ref">${p.des}</td><td>${p.role}</td><td class="n">${p.count}</td><td class="n">${num(ph[i].Z, 4)} Ω</td><td class="n use">${ph[i].W.toFixed(3)} mm</td><td class="n use">${p.theta === 540 ? fmtLen(6 * q) + ' around' : fmtLen(q)}</td><td class="n dim">${num(ph[i].lossDbPerM * ph[i].lamG / 4, 2)} dB per λ/4</td></tr>`;
+      return `<tr><td class="ref">${p.des}</td><td>${p.role}</td><td class="n">${p.count}</td><td class="n">${num(ph[i].Z, 4)} Ω</td><td class="n use">${ph[i].W.toFixed(3)} mm</td><td class="n use">${p.theta === 540 ? fmtLen(6 * q) + ' around' : fmtLen(q * p.theta / 90)}</td><td class="n dim">${num(ph[i].lossDbPerM * ph[i].lamG / 4, 2)} dB per λ/4</td></tr>`;
     }).join('')}</tbody></table></div>`;
     { const air = RF.C0 / d.f0 / 4 * 1000;
       h += `<p class="note"><b>These lengths are on your board${cfg.tech === 'ms' ? ' (microstrip, with ε(eff) of each line)' : ' (inside the dielectric)'}.</b> To check the design with ideal lines in a simulator, such as TLIN in Qucs-S or an ideal line in ADS, do not use these lengths: enter an electrical length of 90° (270° for a 3λ/4 arm), or a physical length of ${fmtLen(air)} in air. Use the widths and lengths above only with a microstrip or stripline component and your substrate.</p>`; }
@@ -662,9 +687,11 @@ ${diag}
     const rows = [['Input match, worst', s => dBs(s.s11) + ' dB', s => s.s11 <= -spec.rl + 0.05, `≤ −${spec.rl} dB`]];
     if (d.circuit === 'wilkinson') rows.push(['Output match, worst', s => dBs(s.s22) + ' dB', s => s.s22 <= -spec.rl + 0.05, `≤ −${spec.rl} dB`]);
     rows.push(['Isolation, worst', s => dBs(s.iso) + ' dB', s => s.iso <= -spec.rl + 0.05, `≤ −${spec.rl} dB`]);
-    rows.push(['Loss to each output', s => s.ilMin.toFixed(2) + '–' + s.ilMax.toFixed(2) + ' dB', null, '3.01 dB ideal']);
+    if (d.unequal) outNames().forEach((n, i) => rows.push([`Loss to ${n}`, s => s['l' + (i + 1)][0].toFixed(2) + '–' + s['l' + (i + 1)][1].toFixed(2) + ' dB', null, `${idealLoss()[i].toFixed(2)} dB ideal`]));
+    else rows.push(['Loss to each output', s => s.ilMin.toFixed(2) + '–' + s.ilMax.toFixed(2) + ' dB', null, '3.01 dB ideal']);
+    if (d.circuit === 'wilkinson' && d.unequal) rows.push(['Split error, worst', s => s.imb.toFixed(2) + ' dB', s => s.imb <= spec.imb + 0.01, `≤ ${spec.imb} dB`]);
     if (d.circuit !== 'wilkinson') {
-      rows.push(['Amplitude imbalance, worst', s => s.imb.toFixed(2) + ' dB', s => s.imb <= spec.imb + 0.01, `≤ ${spec.imb} dB`]);
+      rows.push([d.unequal ? 'Split error, worst' : 'Amplitude imbalance, worst', s => s.imb.toFixed(2) + ' dB', s => s.imb <= spec.imb + 0.01, `≤ ${spec.imb} dB`]);
       rows.push([`Phase error from ${d.circuit === 'branchline' ? '90°' : '0°'}, worst`, s => s.phErr.toFixed(1) + '°', s => s.phErr <= spec.ph + 0.05, `≤ ${spec.ph}°`]);
     }
     return `<div class="scroll"><table><thead><tr><th>Across ${band(st.cfg)}</th>${cols.map(c => `<th class="n${c[3] ? ' use' : ''}">${c[0]}<br><span style="font-weight:400">${c[1]}</span></th>`).join('')}<th class="n">Target</th></tr></thead><tbody>${rows.map(r =>
@@ -684,13 +711,14 @@ ${diag}
       ['Input match, worst', dBs(u.s11), 'dB', ok(u.s11 <= -spec.rl + 0.05, `target ≤ −${spec.rl}`)],
       wilk ? ['Output match, worst', dBs(u.s22), 'dB', ok(u.s22 <= -spec.rl + 0.05, `target ≤ −${spec.rl}`)] : null,
       ['Isolation, worst', dBs(u.iso), 'dB', ok(u.iso <= -spec.rl + 0.05, `target ≤ −${spec.rl}`)],
-      ['Loss to each output', `${u.ilMin.toFixed(2)}–${u.ilMax.toFixed(2)}`, 'dB', '3.01 dB is a perfect split'],
-      wilk ? null : ['Balance, worst', u.imb.toFixed(2), `dB · ${u.phErr.toFixed(1)}°`, ok(u.imb <= spec.imb + 0.01 && u.phErr <= spec.ph + 0.05, `target ≤ ${spec.imb} dB, ${spec.ph}°`)],
+      ...(d.unequal ? outNames().map((n, i) => [`Loss to ${n}`, `${u['l' + (i + 1)][0].toFixed(2)}–${u['l' + (i + 1)][1].toFixed(2)}`, 'dB', `ideal ${idealLoss()[i].toFixed(2)} dB`])
+        : [['Loss to each output', `${u.ilMin.toFixed(2)}–${u.ilMax.toFixed(2)}`, 'dB', '3.01 dB is a perfect split']]),
+      wilk && !d.unequal ? null : [d.unequal ? 'Split error, worst' : 'Balance, worst', u.imb.toFixed(2), wilk ? 'dB' : `dB · ${u.phErr.toFixed(1)}°`, ok(u.imb <= spec.imb + 0.01 && (wilk || u.phErr <= spec.ph + 0.05), wilk ? `target ≤ ${spec.imb} dB` : `target ≤ ${spec.imb} dB, ${spec.ph}°`)],
       ['Builds that pass', Math.round(100 * mc.yield), '%', `of ${mc.runs} with part tolerances`]
     ].filter(Boolean);
     const names = wilk ? ['Input match (S11)', 'Output match (S22)', 'Isolation between outputs (S32)'] : ['Input match (S11)', 'Isolation (S41)'];
     const keys = wilk ? ['s11', 's22', 'iso'] : ['s11', 'iso'];
-    const splitNames = wilk ? ['To each output (S21)'] : ['Through (S21)', 'Coupled (S31)'], splitKeys = wilk ? ['thru'] : ['thru', 'coup'];
+    const splitNames = wilk ? (d.unequal ? ['To output 1 (S21)', 'To output 2 (S31)'] : ['To each output (S21)']) : d.circuit === 'branchline' ? ['Through (S21)', 'Coupled (S31)'] : ['Output A (S21)', 'Output B (S31)'], splitKeys = wilk && !d.unequal ? ['thru'] : ['thru', 'coup'];
     const ghostName = d.lumped ? 'textbook-formula values' : 'ideal lossless lines';
     const tolText = d.lumped ? `inductors ±${num(tol.L * 100)}%, capacitors ±${num(tol.C * 100)}%, resistors ±${num(tol.R * 100)}%` : `εr ±${tol.er}, track width ±${num(tol.w * 100)}%${wilk ? `, resistors ±${num(tol.R * 100)}%` : ''}`;
     const TABS = [['design', d.lumped ? 'Parts' : 'Dimensions'], ['perf', 'Performance'], ['tol', 'Tolerance'], ['how', 'How it was calculated'], ['src', 'Limits and sources']];
@@ -733,7 +761,7 @@ ${diag}
     <div class="blk"><h3>Match and isolation</h3><p class="sub">Lower is better. Every curve should stay under the dashed target line inside the shaded band.</p>
       <div class="legend">${names.map((n, i) => `<span><i class="c${i + 1}"></i>${n}</span>`).join('')}${meas ? '<span><i class="m"></i>dotted: measured</span>' : ''}</div>
       <div class="chart" id="ch-main"></div></div>
-    <div class="blk"><h3>Power split</h3><p class="sub">${wilk ? 'Power reaching each output. Both outputs follow the same curve; 3.01 dB is a perfect split.' : 'The two outputs should sit on top of each other near 3 dB.'}</p>
+    <div class="blk"><h3>Power split</h3><p class="sub">${d.unequal ? `Power reaching each output. The ideal split is ${idealLoss()[0].toFixed(2)} dB to ${theOut(0)} and ${idealLoss()[1].toFixed(2)} dB to ${theOut(1)}.` : wilk ? 'Power reaching each output. Both outputs follow the same curve; 3.01 dB is a perfect split.' : 'The two outputs should sit on top of each other near 3 dB.'}</p>
       <div class="legend">${splitNames.map((n, i) => `<span><i class="c${i + 1}"></i>${n}</span>`).join('')}${meas ? '<span><i class="m"></i>dotted: measured</span>' : ''}</div>
       <div class="chart" id="ch-zoom"></div>
       <label class="check" style="margin-top:8px"><input type="checkbox" id="ovl" ${overlay ? 'checked' : ''}><span>Also show the ${ghostName} as dashed lines</span></label></div>
@@ -749,7 +777,7 @@ ${diag}
         <tr><td>Input match</td><td class="n">${dBs(mc.p95.s11)} dB</td></tr>
         <tr><td>Isolation</td><td class="n">${dBs(mc.p95.iso)} dB</td></tr>
         <tr><td>Loss to an output</td><td class="n">${mc.p95.ilMax.toFixed(2)} dB</td></tr>
-        <tr><td>Output imbalance</td><td class="n">${mc.p95.imb.toFixed(2)} dB</td></tr>
+        <tr><td>${d.unequal ? 'Split error' : 'Output imbalance'}</td><td class="n">${mc.p95.imb.toFixed(2)} dB</td></tr>
         ${wilk ? '' : `<tr><td>Phase error</td><td class="n">${mc.p95.phErr.toFixed(1)}°</td></tr>`}
       </tbody></table></div>
       <p class="note">Change the tolerances under “Parts and tolerances” in the inputs.</p></div>
@@ -787,15 +815,15 @@ ${diag}
     // charts
     const sw = st.sw, mk = (src, ghost) => keys.map((k, i) => ({ cls: 'c' + (i + 1), name: names[i].replace(/ \(.*/, ''), data: src[k], ghost }));
     const zs = (src, ghost) => splitKeys.map((k, i) => ({ cls: 'c' + (i + 1), name: splitNames[i].replace(/ \(.*/, ''), data: src[k], ghost }));
-    let lo = -3.5; const mcz = measCurves(st.freqs) || {};
-    splitKeys.forEach(k => [sw.use[k], mcz[k] || []].forEach(arr => arr.forEach((v, j) => { if (isFinite(v) && st.freqs[j] >= cfg.f1 && st.freqs[j] <= cfg.f2) lo = Math.min(lo, v); })));
-    const zy0 = Math.max(-12, Math.floor(lo - 0.6)), zstep = (-2 - zy0) > 5 ? 2 : 1;
+    let lo = -3.5, hi = -2.5; const mcz = measCurves(st.freqs) || {};
+    splitKeys.forEach(k => [sw.use[k], mcz[k] || []].forEach(arr => arr.forEach((v, j) => { if (isFinite(v) && st.freqs[j] >= cfg.f1 && st.freqs[j] <= cfg.f2) { lo = Math.min(lo, v); hi = Math.max(hi, v); } })));
+    const zy0 = Math.max(-16, Math.floor(lo - 0.6)), zy1 = Math.min(0, Math.ceil(hi + 0.4)), zstep = (zy1 - zy0) > 6 ? 2 : 1;
     const mc2 = measCurves(st.freqs) || {};
     const mm = keys.map((k, i) => mc2[k] ? { cls: 'c' + (i + 1), name: names[i].replace(/ \(.*/, ''), data: mc2[k], meas: 1 } : null).filter(Boolean);
     const mz = splitKeys.map((k, i) => mc2[k] ? { cls: 'c' + (i + 1), name: splitNames[i].replace(/ \(.*/, ''), data: mc2[k], meas: 1 } : null).filter(Boolean);
     charts.length = 0;
     charts.push({ id: 'ch-main', h: 300, freqs: st.freqs, band: [cfg.f1, cfg.f2], y0: -40, y1: 0, step: 10, spec: -spec.rl, dec: 1, title: 'Match and isolation against frequency, in dB', series: (overlay ? mk(sw.formula, 1) : []).concat(mk(sw.use), mm) });
-    charts.push({ id: 'ch-zoom', h: 200, freqs: st.freqs, band: [cfg.f1, cfg.f2], y0: zy0, y1: -2, step: zstep, spec: null, dec: 2, title: 'Power to each output against frequency, in dB', series: (overlay ? zs(sw.formula, 1) : []).concat(zs(sw.use), mz) });
+    charts.push({ id: 'ch-zoom', h: 200, freqs: st.freqs, band: [cfg.f1, cfg.f2], y0: zy0, y1: zy1, step: zstep, spec: null, dec: 2, title: 'Power to each output against frequency, in dB', series: (overlay ? zs(sw.formula, 1) : []).concat(zs(sw.use), mz) });
     if (tab === 'perf')     charts.forEach(drawChart);
     $('ovl').addEventListener('change', e => { overlay = e.target.checked; render(); });
     $('share').addEventListener('click', () => {

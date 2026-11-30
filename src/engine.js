@@ -172,24 +172,26 @@ const RF = (() => {
 
   /* ---------- per-frequency figures for each circuit ---------- */
   // returns { s11, s22, iso, thru, coup, imb, phErr }
-  function figures(circuit, S) {
+  // split: how many dB more output 1 (port 2) should get than output 2 (port 3); imb is the error from that
+  function figures(circuit, S, split = 0) {
     if (circuit === 'wilkinson') {
       const a = dB(S, 2, 1), b = dB(S, 3, 1);
-      return { s11: dB(S, 1, 1), s22: Math.max(dB(S, 2, 2), dB(S, 3, 3)), iso: dB(S, 3, 2), thru: a, coup: b, imb: Math.abs(a - b), phErr: Math.abs(wrap(ph(S, 2, 1) - ph(S, 3, 1))) };
+      return { s11: dB(S, 1, 1), s22: Math.max(dB(S, 2, 2), dB(S, 3, 3)), iso: dB(S, 3, 2), thru: a, coup: b, imb: Math.abs(a - b - split), phErr: Math.abs(wrap(ph(S, 2, 1) - ph(S, 3, 1))) };
     }
     const a = dB(S, 2, 1), b = dB(S, 3, 1), dph = wrap(ph(S, 2, 1) - ph(S, 3, 1));
     const phErr = circuit === 'branchline' ? Math.abs(Math.abs(dph) - 90) : Math.abs(dph);
-    return { s11: dB(S, 1, 1), s22: dB(S, 2, 2), iso: dB(S, 4, 1), thru: a, coup: b, imb: Math.abs(a - b), phErr };
+    return { s11: dB(S, 1, 1), s22: dB(S, 2, 2), iso: dB(S, 4, 1), thru: a, coup: b, imb: Math.abs(a - b - split), phErr };
   }
   // how far a single frequency point is from the spec, in dB-like units. <= 0 means it passes.
   function violation(circuit, F, spec) {
-    if (circuit === 'wilkinson') return Math.max(F.s11, F.s22, F.iso) + spec.rl;
+    if (circuit === 'wilkinson') return spec.split ? Math.max(Math.max(F.s11, F.s22, F.iso) + spec.rl, (F.imb - spec.imb) * 6) : Math.max(F.s11, F.s22, F.iso) + spec.rl;
     return Math.max(F.s11 + spec.rl, F.iso + spec.rl, (F.imb - spec.imb) * 6, (F.phErr - spec.ph));
   }
   function bandSummary(circuit, net, freqs, spec) {
-    const w = { s11: -99, s22: -99, iso: -99, ilMax: 0, ilMin: 99, imb: 0, phErr: 0, viol: -99 };
+    const w = { s11: -99, s22: -99, iso: -99, ilMax: 0, ilMin: 99, imb: 0, phErr: 0, viol: -99, l1: [99, 0], l2: [99, 0] };
     for (const f of freqs) {
-      const F = figures(circuit, simulate(net, f));
+      const F = figures(circuit, simulate(net, f), spec.split || 0);
+      w.l1 = [Math.min(w.l1[0], -F.thru), Math.max(w.l1[1], -F.thru)]; w.l2 = [Math.min(w.l2[0], -F.coup), Math.max(w.l2[1], -F.coup)];
       w.s11 = Math.max(w.s11, F.s11); w.s22 = Math.max(w.s22, F.s22); w.iso = Math.max(w.iso, F.iso);
       w.ilMax = Math.max(w.ilMax, -Math.min(F.thru, F.coup)); w.ilMin = Math.min(w.ilMin, -Math.max(F.thru, F.coup));
       w.imb = Math.max(w.imb, F.imb); w.phErr = Math.max(w.phErr, F.phErr);
@@ -391,7 +393,41 @@ const RF = (() => {
     d.cutoff = lumped ? f0 * cut : null;
 
     let structure;   // function(values, add) placing elements; add.L/C/R/TL(a,b,paramIndex,theta)
-    if (circuit === 'wilkinson') {
+    const split = cfg.split || 0; d.split = split; d.unequal = Math.abs(split) > 1e-9;
+    if (circuit === 'wilkinson' && d.unequal) {
+      // Pozar: K² = P3/P2; output 1 is port 2. Arms Z02, Z03; resistor R; outputs see Z0·K and Z0/K, so
+      // quarter-wave transformers √(Z0·K·Z0) and √(Z0/K·Z0) bring them back to Z0.
+      const K2 = Math.pow(10, -split / 10), K = Math.sqrt(K2);
+      const Z03 = z0 * Math.sqrt((1 + K2) / (K * K2)), Z02 = K2 * Z03, R = z0 * (K + 1 / K), Zt2 = z0 * Math.sqrt(K), Zt3 = z0 / Math.sqrt(K);
+      d.proto = { Z02, Z03, R, Zt2, Zt3, K, f0 }; d.N = 2; d.wlab = { L: [[], []], C: [[], []], Cm: [[], []] };
+      const Zb = [[Z02, Zt2], [Z03, Zt3]], nm = [['arm to output 1', 'transformer at output 1'], ['arm to output 2', 'transformer at output 2']];
+      const N = 2, node = (br, k, c) => 2 + br * N * m + k * m + c;
+      d.n = 1 + 2 * N * m; d.ports = [1, node(0, N - 1, m - 1), node(1, N - 1, m - 1)];
+      if (lumped) {
+        const iL = [[], []], iC = [[], []], iCi = [[], []];
+        let li = 0, ci = 0;
+        for (let br = 0; br < 2; br++) for (let k = 0; k < 2; k++) { iL[br].push(P(`L${++li}`, 'L', `Series inductor, ${nm[br][k]}`, m, cellL(Zb[br][k]))); d.wlab.L[br].push(`L${li}`); }
+        const iC0 = P('C0', 'C', 'Shunt capacitor at the input', 1, cellC(Z02) + cellC(Z03));
+        for (let br = 0; br < 2; br++) for (let k = 0; k < 2; k++) { iC[br].push(P(`C${++ci}`, 'C', k === 0 ? `Shunt capacitor after the ${nm[br][0]}` : `Shunt capacitor at output ${br + 1}`, 1, cellC(Zb[br][k]) + (k === 0 ? cellC(Zb[br][1]) : 0))); d.wlab.C[br].push(`C${ci}`); }
+        if (m > 1) for (let br = 0; br < 2; br++) for (let k = 0; k < 2; k++) { iCi[br].push(P(`C${++ci}`, 'C', `Shunt capacitor between the inductors of the ${nm[br][k]}`, m - 1, 2 * cellC(Zb[br][k]))); d.wlab.Cm[br].push(`C${ci}`); }
+        const iR = P('R1', 'R', 'Isolation resistor between the two arms', 1, R);
+        structure = add => {
+          add.C(1, 0, iC0);
+          for (let br = 0; br < 2; br++) { let prev = 1; for (let k = 0; k < N; k++) for (let c = 0; c < m; c++) { const nd = node(br, k, c); add.L(prev, nd, iL[br][k]); add.C(nd, 0, c === m - 1 ? iC[br][k] : iCi[br][k]); prev = nd; } }
+          add.R(node(0, 0, m - 1), node(1, 0, m - 1), iR);
+        };
+      } else {
+        const iZ = [[], []]; let ti = 0;
+        for (let br = 0; br < 2; br++) for (let k = 0; k < 2; k++) { iZ[br].push(P(`TL${++ti}`, 'Z', `Quarter-wave, ${nm[br][k]}`, 1, Zb[br][k], { theta: 90 })); d.wlab.L[br].push(`TL${ti}`); }
+        const iR = P('R1', 'R', 'Isolation resistor between the two arms', 1, R);
+        structure = add => {
+          for (let br = 0; br < 2; br++) for (let k = 0; k < N; k++) add.TL(k === 0 ? 1 : node(br, k - 1, 0), node(br, k, 0), iZ[br][k], 90);
+          add.R(node(0, 0, 0), node(1, 0, 0), iR);
+        };
+      }
+      d.rAfter = [true, false];
+      d.portNames = ['Input', 'Output 1', 'Output 2'];
+    } else if (circuit === 'wilkinson') {
       const N = cfg.sections || 1, proto = wilkPrototype(N, cfg.f1, cfg.f2, z0); d.proto = proto; d.N = N;
       const pos = k => N === 1 ? '' : (k === 0 ? ', section 1 (input side)' : k === N - 1 ? `, section ${N} (output side)` : `, section ${k + 1}`);
       const rpos = k => N === 1 ? 'across the two outputs' : k === N - 1 ? 'across the two outputs' : `across the branches after section ${k + 1}`;
@@ -422,7 +458,9 @@ const RF = (() => {
       }
       d.portNames = ['Input', 'Output 1', 'Output 2'];
     } else if (circuit === 'branchline') {
-      const N = cfg.sections || 1, proto = blPrototype(N, cfg.f1, cfg.f2, z0), g = blGroups(N);
+      const N = d.unequal ? 1 : (cfg.sections || 1), g = blGroups(N);
+      let proto = blPrototype(N, cfg.f1, cfg.f2, z0);
+      if (d.unequal) { const c = Math.sqrt(1 / (1 + Math.pow(10, split / 10))), Za = z0 * Math.sqrt(1 - c * c); proto = { Zs: [Za], Zb: [Za / c], info: { method: 'formula' }, c }; }
       d.proto = Object.assign({ f0, N }, proto); d.N = N;
       if (N === 1) { d.proto.Za = proto.Zs[0]; d.proto.Zb = proto.Zb[0]; }
       const T = j => j + 1, B = j => N + 2 + j;
@@ -461,23 +499,30 @@ const RF = (() => {
       }
       d.portNames = ['Input', 'Through', 'Coupled', 'Isolated'];
     } else {   // rat-race: ring order 2 - 1 - 3 - 4 - (three quarter-waves) - back to 2
-      const Zr = Math.SQRT2 * z0; d.proto = { Zr, f0 };
-      const arms = [[2, 1, 0], [1, 3, 1], [3, 4, 0]];
+      // Unequal: output A (port 2) gets `split` dB more. Arms next to the louder output are the lower impedance.
+      const k = Math.pow(10, -split / 20), Zx = d.unequal ? z0 * Math.sqrt(1 + k * k) : Math.SQRT2 * z0, Zy = d.unequal ? Zx / k : Zx;
+      const Zr = Math.SQRT2 * z0; d.proto = { Zr, Zx, Zy, f0 };
+      const arms = [[2, 1, 0], [1, 3, 1], [3, 4, 0]], Zarm = [Zx, Zy];
       if (lumped) {
-        const iL = [P('L1', 'L', 'Series inductor, arms 2-1 and 3-4', 2 * m, cellL(Zr)), P('L2', 'L', 'Series inductor, arm 1-3', m, cellL(Zr))];
-        const iCn = P('C1', 'C', 'Shunt capacitor at ports 1 and 3', 2, 2 * cellC(Zr));
-        const iCs = P('C2', 'C', 'Series capacitor between ports 4 and 2 (replaces the 3λ/4 arm)', 1, 1 / (w0 * Zr));
-        let iCi, iLs;
-        if (m > 1) {
-          iCi = P('C3', 'C', 'Shunt capacitor between the inductors of each arm', 3 * (m - 1), 2 * cellC(Zr));
-          iLs = P('L3', 'L', 'Shunt inductor at ports 2 and 4', 2, Zr / ((1 - Math.tan(thc / 2)) * w0));
-        }
+        const iL = [P('L1', 'L', 'Series inductor, arms 2-1 and 3-4', 2 * m, cellL(Zx)), P('L2', 'L', 'Series inductor, arm 1-3', m, cellL(Zy))];
+        const iCn = P('C1', 'C', 'Shunt capacitor at ports 1 and 3', 2, cellC(Zx) + cellC(Zy));
+        const iCs = P('C2', 'C', 'Series capacitor between ports 4 and 2 (replaces the 3λ/4 arm)', 1, 1 / (w0 * Zy));
+        let iCi = [], iX = null;
+        if (m > 1) iCi = d.unequal ? [P('C3', 'C', 'Shunt capacitor between the inductors of arms 2-1 and 3-4', 2 * (m - 1), 2 * cellC(Zx)), P('C4', 'C', 'Shunt capacitor between the inductors of arm 1-3', m - 1, 2 * cellC(Zy))]
+          : [P('C3', 'C', 'Shunt capacitor between the inductors of each arm', 3 * (m - 1), 2 * cellC(Zr))];
+        // at ports 2 and 4 the low-pass arm's capacitor meets the high-pass section's shunt inductor (Zy/ω0)
+        const Bnet = Math.tan(thc / 2) / Zx - 1 / Zy;
+        if (Math.abs(Bnet) * Zy > 1e-6) iX = Bnet > 0 ? P('C' + (2 + iCi.length + 1), 'C', 'Shunt capacitor at ports 2 and 4', 2, Bnet / w0) : P('L3', 'L', 'Shunt inductor at ports 2 and 4', 2, 1 / (-Bnet * w0));
         d.n = 4 + 3 * (m - 1); d.ports = [1, 2, 3, 4];
         structure = add => {
           add.C(1, 0, iCn); add.C(3, 0, iCn); add.C(4, 2, iCs);
-          if (m > 1) { add.L(2, 0, iLs); add.L(4, 0, iLs); }
-          arms.forEach(([a, b, g], ai) => { let prev = a; for (let c = 0; c < m; c++) { const nd = c === m - 1 ? b : 5 + ai * (m - 1) + c; add.L(prev, nd, iL[g]); if (c < m - 1) add.C(nd, 0, iCi); prev = nd; } });
+          if (iX !== null) { const t = params[iX].kind; add[t](2, 0, iX); add[t](4, 0, iX); }
+          arms.forEach(([a, b, g], ai) => { let prev = a; for (let c = 0; c < m; c++) { const nd = c === m - 1 ? b : 5 + ai * (m - 1) + c; add.L(prev, nd, iL[g]); if (c < m - 1) add.C(nd, 0, iCi[d.unequal ? g : 0]); prev = nd; } });
         };
+      } else if (d.unequal) {
+        const iA = P('TL1', 'Z', 'Ring arms 2-1 and 3-4, quarter-wave', 2, Zx, { theta: 90 }), iB = P('TL2', 'Z', 'Ring arm 1-3, quarter-wave', 1, Zy, { theta: 90 }), iC3 = P('TL3', 'Z', 'Ring arm 4-2, three quarter-waves', 1, Zy, { theta: 270 });
+        d.n = 4; d.ports = [1, 2, 3, 4];
+        structure = add => { add.TL(2, 1, iA, 90); add.TL(1, 3, iB, 90); add.TL(3, 4, iA, 90); add.TL(4, 2, iC3, 270); };
       } else {
         const iZ = P('TL1', 'Z', 'Ring line (three λ/4 arms and one 3λ/4 arm)', 1, Zr, { theta: 540 });
         d.n = 4; d.ports = [1, 2, 3, 4];
@@ -541,7 +586,7 @@ const RF = (() => {
     const unpack = x => { idx.forEach((i, j) => { full[i] = Math.exp(x[j]); }); return full; };
     const cost = x => {
       const net = d.build(unpack(x)); let w = -1e9;
-      for (const f of fs) w = Math.max(w, violation(d.circuit, figures(d.circuit, simulate(net, f)), spec));
+      for (const f of fs) w = Math.max(w, violation(d.circuit, figures(d.circuit, simulate(net, f), spec.split || 0), spec));
       return w;
     };
     const de = makeDE(cost, lo, hi, idx.map(i => x0[i]), { pop: Math.min(60, Math.max(28, 7 * idx.length)), seed: 5 });
@@ -562,7 +607,7 @@ const RF = (() => {
     const cfg = d.cfg, parts = cfg.parts || {}, fs = linspace(cfg.f1, cfg.f2, 17);
     let cur = d.round(vals);
     const phys = d.lumped ? null : d.physical(cur);
-    const cost = v => { const net = d.build(v, { real: true, phys }); let w = -1e9; for (const f of fs) w = Math.max(w, violation(d.circuit, figures(d.circuit, simulate(net, f)), spec)); return w; };
+    const cost = v => { const net = d.build(v, { real: true, phys }); let w = -1e9; for (const f of fs) w = Math.max(w, violation(d.circuit, figures(d.circuit, simulate(net, f), spec.split || 0), spec)); return w; };
     let best = cost(cur), changed = 0;
     for (let pass = 0; pass < 4; pass++) {
       let improved = false;
