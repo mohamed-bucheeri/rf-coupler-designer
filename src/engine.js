@@ -496,7 +496,8 @@ const RF = (() => {
           else L.port = next++;
         });
         d.n = next - 1; d.ports = [1].concat(leaves.map(L => L.port));
-        d.N = cfg.sections || 1; d.stages = bfs.map(st => ({ name: st.name, n: st.n, big: st.big, small: st.small, sdb: st.sdb, N: st.child.N, proto: st.child.proto, delay: st.delay }));
+        d.N = cfg.sections || 1; d.stages = bfs.map(st => ({ name: st.name, n: st.n, big: st.big, small: st.small, sdb: st.sdb, N: st.child.N, proto: st.child.proto, delay: st.delay, wlab: st.child.wlab || null, rAfter: st.child.rAfter || null, kids: st.kids.map(k => k ? k.name : null) }));
+        d.leafOf = leaves.map(L => ({ stage: L.st.name, b: L.b, extra: L.extra }));
         d.delays = leaves.map(L => L.extra);
         d.proto = { ways: W, stages: d.stages };
         d.zlist = [];
