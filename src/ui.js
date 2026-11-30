@@ -149,11 +149,21 @@
   // Port order assumed in the file: 1 input, 2 output 1 / through, 3 output 2 / coupled, 4 isolated.
   const MODES = {
     wilkinson: [['io1', 'Input → Output 1 (other output terminated)'], ['io2', 'Input → Output 2 (other output terminated)'], ['iso', 'Output 1 → Output 2 (isolation)']],
-    hybrid: [['io1', 'Input → Through'], ['io2', 'Input → Coupled'], ['iso', 'Input → Isolated']]
+    hybrid: [['io1', 'Input → Through'], ['io2', 'Input → Coupled'], ['iso', 'Input → Isolated']],
+    nway: [['io1', 'Input → one output (the others terminated)'], ['iso', 'One output → another output (isolation)']]
   };
   function measMap() {
     if (!meas || !st) return null;
-    const w = st.d.circuit === 'wilkinson', n = meas.n, m = {};
+    const w = st.d.circuit === 'wilkinson', n = meas.n, m = {}, W = st.d.ways || 2;
+    if (W > 2) {
+      // N-way: port 1 input, ports 2..N+1 outputs
+      if (n === 2) { if (measMode === 'iso') m.iso = [1, 0]; else { m.s11 = [0, 0]; m.thru = [1, 0]; m.s22 = [1, 1]; } return m; }
+      if (n !== W + 1) return { unusable: `A ${n}-port file does not match this ${W}-way divider. It needs ${W + 1} ports (an .s${W + 1}p file), or a 2-port file for one path.` };
+      const outs = Array.from({ length: W }, (_, j) => j + 1), pairs = [];
+      outs.forEach(j => outs.forEach(k => { if (k > j) pairs.push([k, j]); }));
+      m.s11 = [0, 0]; m.s22 = outs.map(j => [j, j]); m.iso = pairs; m.thru = outs.map(j => [j, 0]); m.coup = { min: outs.map(j => [j, 0]) };
+      return m;
+    }
     if (n === 2) {
       if (measMode === 'iso') m.iso = [1, 0];
       else { m.s11 = [0, 0]; if (w) { m.thru = [1, 0]; m.s22 = [1, 1]; } else m[measMode === 'io1' ? 'thru' : 'coup'] = [1, 0]; }
@@ -167,7 +177,7 @@
     const map = measMap(); if (!map || map.unusable) return null;
     const out = {}, f = meas.f, n = f.length;
     const dbAt = (r, i, j) => { const c = meas.S[r][i][j]; return 10 * Math.log10(c.re * c.re + c.im * c.im + 1e-30); };
-    const val = (r, p) => Array.isArray(p[0]) ? Math.max(...p.map(q => dbAt(r, q[0], q[1]))) : dbAt(r, p[0], p[1]);
+    const val = (r, p) => p.min ? Math.min(...p.min.map(q => dbAt(r, q[0], q[1]))) : Array.isArray(p[0]) ? Math.max(...p.map(q => dbAt(r, q[0], q[1]))) : dbAt(r, p[0], p[1]);
     for (const k in map) {
       out[k] = freqs.map(x => {
         if (x < f[0] || x > f[n - 1]) return NaN;
@@ -181,7 +191,7 @@
   function measSummary() {
     if (!meas || !st) return '';
     const map = measMap();
-    if (map && map.unusable) return `<p class="note">${map.unusable} Use a 3-port file for a Wilkinson, a 4-port file for a hybrid, or a 2-port file and say which pair it measured.</p>`;
+    if (map && map.unusable) return `<p class="note">${map.unusable}${NW() ? '' : ' Use a 3-port file for a Wilkinson, a 4-port file for a hybrid, or a 2-port file and say which pair it measured.'}</p>`;
     const fb = RF.linspace(st.cfg.f1, st.cfg.f2, 81), c = measCurves(fb), w = st.d.circuit === 'wilkinson';
     const inband = fb.some((x, i) => Object.values(c).some(a => isFinite(a[i])));
     if (!inband) return `<p class="note">The file covers ${fmtF(meas.f[0])}–${fmtF(meas.f[meas.f.length - 1])}, which does not overlap your band.</p>`;
@@ -190,14 +200,22 @@
     if (c.s22) rows.push(['Output match, worst', dBs(worst('s22')) + ' dB', dBs(st.sum.use.s22) + ' dB']);
     if (c.iso) rows.push(['Isolation, worst', dBs(worst('iso')) + ' dB', dBs(st.sum.use.iso) + ' dB']);
     const lossTxt = k => { const a = c[k].filter(isFinite).map(v => -v); return Math.min(...a).toFixed(2) + '–' + Math.max(...a).toFixed(2) + ' dB'; };
-    if (c.thru) rows.push([w ? 'Loss to the output' : 'Loss to through', lossTxt('thru'), `${st.sum.use.ilMin.toFixed(2)}–${st.sum.use.ilMax.toFixed(2)} dB`]);
-    if (c.coup) rows.push(['Loss to coupled', lossTxt('coup'), `${st.sum.use.ilMin.toFixed(2)}–${st.sum.use.ilMax.toFixed(2)} dB`]);
+    if (NW() && c.coup) {
+      const a = c.thru.map((v, i) => -v).concat(c.coup.map(v => -v)).filter(isFinite);
+      rows.push(['Loss to each output', Math.min(...a).toFixed(2) + '–' + Math.max(...a).toFixed(2) + ' dB', `${st.sum.use.ilMin.toFixed(2)}–${st.sum.use.ilMax.toFixed(2)} dB`]);
+      rows.push(['Spread between outputs, worst', Math.max(...c.thru.map((v, i) => v - c.coup[i]).filter(isFinite)).toFixed(2) + ' dB', st.sum.use.imb.toFixed(2) + ' dB']);
+      // phase spread straight from the file, at the measured points inside the band
+      let ps = 0; meas.f.forEach((x, r) => { if (x < st.cfg.f1 || x > st.cfg.f2) return; const p0 = Math.atan2(meas.S[r][1][0].im, meas.S[r][1][0].re) * 180 / Math.PI; let lo = 0, hi = 0;
+        for (let j = 2; j <= st.d.ways; j++) { const q = RF.wrap(Math.atan2(meas.S[r][j][0].im, meas.S[r][j][0].re) * 180 / Math.PI - p0); lo = Math.min(lo, q); hi = Math.max(hi, q); } ps = Math.max(ps, hi - lo); });
+      rows.push(['Phase spread between outputs, worst', ps.toFixed(1) + '°', st.sum.use.phErr.toFixed(1) + '°']);
+    } else if (c.thru) rows.push([w ? (NW() ? 'Loss to this output' : 'Loss to the output') : 'Loss to through', lossTxt('thru'), `${st.sum.use.ilMin.toFixed(2)}–${st.sum.use.ilMax.toFixed(2)} dB`]);
+    if (c.coup && !NW()) rows.push(['Loss to coupled', lossTxt('coup'), `${st.sum.use.ilMin.toFixed(2)}–${st.sum.use.ilMax.toFixed(2)} dB`]);
     const covered = meas.f[0] <= st.cfg.f1 && meas.f[meas.f.length - 1] >= st.cfg.f2;
     return `<div class="scroll" style="margin-top:12px"><table><thead><tr><th>Across ${band(st.cfg)}</th><th class="n use">Measured</th><th class="n">Simulated</th></tr></thead><tbody>${rows.map(r => `<tr><td>${r[0]}</td><td class="n use">${r[1]}</td><td class="n dim">${r[2]}</td></tr>`).join('')}</tbody></table></div>${covered ? '' : `<p class="note">The file only covers part of your band (${fmtF(meas.f[0])}–${fmtF(meas.f[meas.f.length - 1])}); worst values are for that part.</p>`}`;
   }
   function readMeas(file) {
     const m = /\.s(\d)p$/i.exec(file.name);
-    if (!m || +m[1] < 2 || +m[1] > 4) { measErr = 'Choose a Touchstone file ending in .s2p, .s3p or .s4p.'; meas = null; render(); return; }
+    if (!m || +m[1] < 2 || +m[1] > 9) { measErr = 'Choose a Touchstone file ending in .s2p to .s9p.'; meas = null; render(); return; }
     const r = new FileReader();
     r.onload = () => {
       try { meas = Object.assign(RF.parseTouchstone(String(r.result), +m[1]), { name: file.name }); measErr = ''; }
@@ -1187,11 +1205,11 @@ ${diag}
 
   <div class="panel-body" id="pane-perf" role="tabpanel" ${tab === 'perf' ? '' : 'hidden'}>
     <h2 class="ponly ptitle">Performance</h2>
-    ${NW() ? '<div class="blk noprint"><h3>Compare with your measurement</h3><p class="sub">Loading a measured file works for 2-output designs for now.</p></div>' : ''}<div class="blk${meas ? '' : ' noprint'}" ${NW() ? 'hidden' : ''}><h3>Compare with your measurement</h3>
-      <p class="sub">Load a Touchstone file from your VNA or simulator (Qucs-S, ADS, Sonnet). It is drawn as dotted lines on both charts. ${wilk ? 'A 3-port file' : 'A 4-port file'} gives every curve; a 2-port file gives the pair you measured. Port order: 1 input, 2 ${wilk ? 'output 1' : 'through'}, 3 ${wilk ? 'output 2' : 'coupled'}${wilk ? '' : ', 4 isolated'}. The file stays in your browser.</p>
-      <div class="row noprint"><label class="btn" for="measfile">Choose .s2p / .s3p / .s4p file</label><input type="file" id="measfile" accept=".s2p,.s3p,.s4p,.S2P,.S3P,.S4P" hidden>
+    <div class="blk${meas ? '' : ' noprint'}"><h3>Compare with your measurement</h3>
+      <p class="sub">Load a Touchstone file from your VNA or simulator (Qucs-S, ADS, Sonnet). It is drawn as dotted lines on both charts. ${NW() ? `A ${d.ways + 1}-port file (.s${d.ways + 1}p) gives every curve; a 2-port file gives the one path you measured. Port order: 1 input, then 2 to ${d.ways + 1} for outputs 1 to ${d.ways}.` : `${wilk ? 'A 3-port file' : 'A 4-port file'} gives every curve; a 2-port file gives the pair you measured. Port order: 1 input, 2 ${wilk ? 'output 1' : 'through'}, 3 ${wilk ? 'output 2' : 'coupled'}${wilk ? '' : ', 4 isolated'}.`} The file stays in your browser.</p>
+      <div class="row noprint"><label class="btn" for="measfile">Choose a Touchstone file (.s2p to .s${NW() ? d.ways + 1 : 4}p)</label><input type="file" id="measfile" accept="${[2, 3, 4, 5, 6, 7, 8, 9].map(k => `.s${k}p,.S${k}P`).join(',')}" hidden>
         ${meas ? `<span class="hint">${meas.name} · ${meas.n}-port · ${meas.f.length} points, ${fmtF(meas.f[0])}–${fmtF(meas.f[meas.f.length - 1])}</span><button type="button" class="btn" id="measclear">Remove</button>` : ''}</div>
-      ${meas && meas.n === 2 ? `<label class="mini" style="margin-top:10px;max-width:360px">This 2-port file measured<select id="measmode">${MODES[wilk ? 'wilkinson' : 'hybrid'].map(([k, n]) => `<option value="${k}" ${measMode === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>` : ''}
+      ${meas && meas.n === 2 ? `<label class="mini" style="margin-top:10px;max-width:360px">This 2-port file measured<select id="measmode">${MODES[NW() ? 'nway' : wilk ? 'wilkinson' : 'hybrid'].map(([k, n]) => `<option value="${k}" ${measMode === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>` : ''}
       ${measErr ? `<p class="note" style="color:var(--bad)">${measErr}</p>` : ''}
       ${measSummary()}
     </div>
