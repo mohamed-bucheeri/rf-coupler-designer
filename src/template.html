@@ -261,15 +261,44 @@ html.printing .pfoot { font-size: 10.5px; color: var(--ink-3); word-break: break
 html.printing * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 @page { size: A4; margin: 14mm 12mm; }
 @media print { body { background: #fff; } .top p, #form, .about, .tabs, .noprint, .btn { display: none !important; } .ponly { display: block; } }
+
+/* tool switch */
+.modes { display: flex; gap: 2px; background: var(--sunk); border-radius: 8px; padding: 3px; align-self: center; }
+.modes button { font: 500 13.5px var(--f-body); color: var(--ink-2); background: none; border: 0; border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+.modes button:hover { color: var(--ink); }
+.modes button[aria-current="page"] { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: 0 0 0 1px var(--rule-2); }
+.top { align-items: center; }
+
+/* line calculator */
+.xsec { background: var(--sunk); border-radius: 8px; padding: 4px; }
+.xsec svg { display: block; width: 100%; height: auto; }
+.xsec text { font: 600 12px var(--f-mono); fill: var(--ink-2); }
+.lc-two { display: grid; grid-template-columns: 1fr 1fr; gap: 20px 28px; }
+.lc-two > .blk + .blk { border-left: 1px solid var(--rule); padding-left: 28px; }
+@media (max-width: 1100px) { .lc-two { grid-template-columns: 1fr; } .lc-two > .blk + .blk { border-left: 0; padding-left: 0; border-top: 1px solid var(--rule); padding-top: 18px; } }
+.lc-in > * { flex: 1 1 110px; }
+.lc-big { display: flex; gap: 10px; margin-top: 14px; flex-wrap: wrap; }
+.lc-z { flex: 1 1 100px; background: var(--sunk); border-radius: 8px; padding: 9px 12px; display: flex; flex-direction: column; }
+.lc-z span { font-size: 12.5px; color: var(--ink-3); }
+.lc-z b { font: 600 22px var(--f-mono); letter-spacing: -.01em; } .lc-z small { font: 500 12px var(--f-mono); color: var(--ink-3); }
+.lc-cpl { margin-top: 16px; padding: 12px; border: 1px dashed var(--rule-2); border-radius: 8px; display: flex; flex-direction: column; gap: 8px; font-size: 14px; }
+.chips { gap: 6px; } .chips .btn { font-size: 12.5px; padding: 6px 9px; }
+.btn.pri { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.btn.pri:hover { filter: brightness(1.08); background: var(--accent); }
+.lc-tip { display: block; color: var(--ink-3); font-size: 12px; }
+.lc-notes { list-style: none; display: flex; flex-direction: column; gap: 8px; margin-top: 16px; font-size: 14px; }
+.lc-notes li { padding: 10px 12px; border-radius: 8px; background: var(--sunk); }
+.lc-notes li.crit { background: var(--bad-soft); } .lc-notes li.dim { background: none; color: var(--ink-3); font-size: 12.5px; padding: 0 2px; }
 </style>
 </head>
 <body>
 <header class="top">
   <div class="brand">RF Coupler <span>Designer</span></div>
+  <nav class="modes" aria-label="Tools"><button type="button" data-mode="design">Coupler designer</button><button type="button" data-mode="lines">Line calculator</button></nav>
   <p>Enter the band you need. Get part values or track sizes you can build, simulated across that band, with every number explained.</p>
 </header>
 
-<main class="grid">
+<main class="grid" id="designer">
 <form class="panel" id="form" autocomplete="off">
   <h2>Describe what you need</h2>
 
@@ -373,6 +402,7 @@ html.printing * { -webkit-print-color-adjust: exact; print-color-adjust: exact; 
 
 <article class="sheet" id="sheet" aria-live="polite"></article>
 </main>
+<main class="grid" id="lines" hidden></main>
 <footer class="about" id="about">
   <div>
     <h2>About</h2>
@@ -390,6 +420,12 @@ html.printing * { -webkit-print-color-adjust: exact; print-color-adjust: exact; 
 
 <script>
 /*ENGINE*/
+</script>
+<script>
+/*TL*/
+</script>
+<script>
+/*CALC*/
 </script>
 <script>
 /*UI*/

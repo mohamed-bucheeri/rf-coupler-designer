@@ -261,15 +261,44 @@ html.printing .pfoot { font-size: 10.5px; color: var(--ink-3); word-break: break
 html.printing * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 @page { size: A4; margin: 14mm 12mm; }
 @media print { body { background: #fff; } .top p, #form, .about, .tabs, .noprint, .btn { display: none !important; } .ponly { display: block; } }
+
+/* tool switch */
+.modes { display: flex; gap: 2px; background: var(--sunk); border-radius: 8px; padding: 3px; align-self: center; }
+.modes button { font: 500 13.5px var(--f-body); color: var(--ink-2); background: none; border: 0; border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+.modes button:hover { color: var(--ink); }
+.modes button[aria-current="page"] { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: 0 0 0 1px var(--rule-2); }
+.top { align-items: center; }
+
+/* line calculator */
+.xsec { background: var(--sunk); border-radius: 8px; padding: 4px; }
+.xsec svg { display: block; width: 100%; height: auto; }
+.xsec text { font: 600 12px var(--f-mono); fill: var(--ink-2); }
+.lc-two { display: grid; grid-template-columns: 1fr 1fr; gap: 20px 28px; }
+.lc-two > .blk + .blk { border-left: 1px solid var(--rule); padding-left: 28px; }
+@media (max-width: 1100px) { .lc-two { grid-template-columns: 1fr; } .lc-two > .blk + .blk { border-left: 0; padding-left: 0; border-top: 1px solid var(--rule); padding-top: 18px; } }
+.lc-in > * { flex: 1 1 110px; }
+.lc-big { display: flex; gap: 10px; margin-top: 14px; flex-wrap: wrap; }
+.lc-z { flex: 1 1 100px; background: var(--sunk); border-radius: 8px; padding: 9px 12px; display: flex; flex-direction: column; }
+.lc-z span { font-size: 12.5px; color: var(--ink-3); }
+.lc-z b { font: 600 22px var(--f-mono); letter-spacing: -.01em; } .lc-z small { font: 500 12px var(--f-mono); color: var(--ink-3); }
+.lc-cpl { margin-top: 16px; padding: 12px; border: 1px dashed var(--rule-2); border-radius: 8px; display: flex; flex-direction: column; gap: 8px; font-size: 14px; }
+.chips { gap: 6px; } .chips .btn { font-size: 12.5px; padding: 6px 9px; }
+.btn.pri { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.btn.pri:hover { filter: brightness(1.08); background: var(--accent); }
+.lc-tip { display: block; color: var(--ink-3); font-size: 12px; }
+.lc-notes { list-style: none; display: flex; flex-direction: column; gap: 8px; margin-top: 16px; font-size: 14px; }
+.lc-notes li { padding: 10px 12px; border-radius: 8px; background: var(--sunk); }
+.lc-notes li.crit { background: var(--bad-soft); } .lc-notes li.dim { background: none; color: var(--ink-3); font-size: 12.5px; padding: 0 2px; }
 </style>
 </head>
 <body>
 <header class="top">
   <div class="brand">RF Coupler <span>Designer</span></div>
+  <nav class="modes" aria-label="Tools"><button type="button" data-mode="design">Coupler designer</button><button type="button" data-mode="lines">Line calculator</button></nav>
   <p>Enter the band you need. Get part values or track sizes you can build, simulated across that band, with every number explained.</p>
 </header>
 
-<main class="grid">
+<main class="grid" id="designer">
 <form class="panel" id="form" autocomplete="off">
   <h2>Describe what you need</h2>
 
@@ -373,6 +402,7 @@ html.printing * { -webkit-print-color-adjust: exact; print-color-adjust: exact; 
 
 <article class="sheet" id="sheet" aria-live="polite"></article>
 </main>
+<main class="grid" id="lines" hidden></main>
 <footer class="about" id="about">
   <div>
     <h2>About</h2>
@@ -1038,6 +1068,468 @@ const RF = (() => {
     wilkPrototype, wilkNetIdeal, roundE, SERIES, makeDesign, makeOptimiser };
 })();
 if (typeof module !== 'undefined') module.exports = RF;
+
+</script>
+<script>
+// Transmission-line calculator: microstrip, coupled microstrip, stripline, coupled stripline.
+// Same published models as the KiCad PCB calculator, so the numbers line up with it:
+//   microstrip: Hammerstad & Jensen (1980) static, Kirschning & Jansen (1982) dispersion
+//   coupled microstrip: Kirschning & Jansen (1984) with Jansen (1978) thickness correction
+//   stripline: Wheeler / Cohn finite-thickness formulas as in Qucs and KiCad
+//   coupled stripline: Cohn (1954, 1955) zero-thickness plus fringe-capacitance thickness correction
+// Inputs in mm, GHz, ohm·m; results in ohm, dB, ps/cm, degrees.
+const TL = (() => {
+  const C0 = 299792458, ZF0 = 376.730313668, MU0 = 4e-7 * Math.PI, E0 = 8.8541878128e-12, LOG2DB = 20 / Math.LN10;
+  const { pow, sqrt, log, exp, tanh, cosh, atan, PI } = Math;
+  const sech = x => 1 / cosh(x), coth = x => 1 / tanh(x);
+  // complete elliptic integral of the first kind, modulus k (arithmetic-geometric mean)
+  const ellK = k => { if (k >= 1) return Infinity; let a = 1, b = sqrt(1 - k * k); for (let i = 0; i < 40 && Math.abs(a - b) > 1e-15; i++) { const t = (a + b) / 2; b = sqrt(a * b); a = t; } return PI / (2 * a); };
+  const skin = (f, rho) => sqrt(rho / (PI * f * MU0));          // m
+  const delay = ee => sqrt(ee) * 1e10 / 2.99e8;                 // ps/cm, as KiCad prints it
+
+  /* ---------- single microstrip ---------- */
+  const Zh = u => (ZF0 / (2 * PI)) * log((6 + (2 * PI - 6) * exp(-pow(30.666 / u, 0.7528))) / u + sqrt(1 + 4 / (u * u)));
+  const fillMs = (u, er) => { const u2 = u * u, u3 = u2 * u, u4 = u3 * u;
+    const a = 1 + log((u4 + u2 / 2704) / (u4 + 0.432)) / 49 + log(1 + u3 / 5929.741) / 18.7, b = 0.564 * pow((er - 0.9) / (er + 3), 0.053);
+    return pow(1 + 10 / u, -a * b); };
+  const dqT = (u, th) => (2 * Math.LN2 / PI) * (th / sqrt(u));
+  const duT = (u, th, er) => { if (!(th > 0)) return 0; const d = (th / PI) * log(1 + 4 * Math.E * pow(tanh(sqrt(6.517 * u)), 2) / th); return 0.5 * d * (1 + 1 / cosh(sqrt(er - 1))); };
+  const dispP = (u, er, fn) => { const P1 = 0.27488 + u * (0.6315 + 0.525 / pow(1 + 0.0157 * fn, 20)) - 0.065683 * exp(-8.7513 * u), P2 = 0.33622 * (1 - exp(-0.03442 * er)),
+    P3 = 0.0363 * exp(-4.6 * u) * (1 - exp(-pow(fn / 38.7, 4.97))), P4 = 1 + 2.751 * (1 - exp(-pow(er / 15.916, 8))); return P1 * P2 * pow((P3 * P4 + 0.1844) * fn, 1.5763); };
+  const zDisp = (u, er, e0, ef, fn) => {
+    const R1 = 0.03891 * pow(er, 1.4), R2 = 0.267 * pow(u, 7), R3 = 4.766 * exp(-3.228 * pow(u, 0.641)), R4 = 0.016 + pow(0.0514 * er, 4.524), R5 = pow(fn / 28.843, 12), R6 = 22.2 * pow(u, 1.92);
+    const R7 = 1.206 - 0.3144 * exp(-R1) * (1 - exp(-R2)), R8 = 1 + 1.275 * (1 - exp(-0.004625 * R3 * pow(er, 1.674) * pow(fn / 18.365, 2.745)));
+    let tf = pow(er - 1, 6); const R9 = 5.086 * R4 * (R5 / (0.3838 + 0.386 * R4)) * (exp(-R6) / (1 + 1.2992 * R5)) * (tf / (1 + 10 * tf));
+    const R10 = 0.00044 * pow(er, 2.136) + 0.0184; tf = pow(fn / 19.47, 6); const R11 = tf / (1 + 0.0962 * tf), R12 = 1 / (1 + 0.00245 * u * u);
+    const R13 = 0.9408 * pow(ef, R8) - 0.9603, R14 = (0.9408 - R9) * pow(e0, R8) - 0.9603, R15 = 0.707 * R10 * pow(fn / 12.3, 1.097), R16 = 1 + 0.0503 * er * er * R11 * (1 - exp(-pow(u / 15, 6)));
+    const R17 = R7 * (1 - 1.1241 * (R12 / R16) * exp(-0.026 * pow(fn, 1.15656) - R15));
+    return pow(R13 / R14, R17);
+  };
+  // core single-line numbers. W,h,t in metres, f in Hz
+  function msCore(W, h, t, er, f) {
+    let u = W / h; const th = t / h, u0 = u;
+    const zh1 = Zh(u + duT(u, th, 1)); u += duT(u, th, er);
+    const zhr = Zh(u), q = fillMs(u, er) - dqT(u, th), eet = 0.5 * (er + 1) + 0.5 * q * (er - 1);
+    const ee0 = eet * pow(zh1 / zhr, 2), Z00 = zhr / sqrt(eet), fn = f * h / 1e6;
+    const eef = er - (er - ee0) / (1 + dispP(u0, er, fn)), Zf = Z00 * zDisp(u0, er, ee0, eef, fn);
+    return { Z00, ee0, eef, Zf, zh1 };
+  }
+  function msAnalyze(p) {
+    const W = p.W * 1e-3, h = p.h * 1e-3, t = p.t * 1e-3, L = p.L * 1e-3, f = p.f * 1e9, er = p.er;
+    const c = msCore(W, h, t, er, f), d = skin(f, p.rho);
+    const K = exp(-1.2 * pow(c.zh1 / ZF0, 0.7)), Rs = (p.rho / d) * (1 + (2 / PI) * atan(1.4 * pow((p.rough || 0) * 1e-3 / d, 2)));
+    const Qc = (PI * c.zh1 * W * f) / (Rs * C0 * K), ac = (20 * PI / Math.LN10) * f * sqrt(c.ee0) / (C0 * Qc);
+    const ad = (20 * PI / Math.LN10) * (f / C0) * (er / sqrt(c.ee0)) * ((c.ee0 - 1) / (er - 1)) * p.tand;
+    const mur = 1;                                               // non-magnetic substrate
+    return { Z0: c.Zf, Z0static: c.Z00, eeff: c.eef, eeff0: c.ee0, delay: delay(c.eef), cond: ac * L, diel: ad * L, skin: d * 1e6,
+      ang: 360 * L * f * sqrt(c.eef * mur) / C0, lamG: C0 / (f * sqrt(c.eef)) * 1e3 };
+  }
+
+  /* ---------- coupled microstrip ---------- */
+  function cmsAnalyze(p) {
+    const W = p.W * 1e-3, S = p.S * 1e-3, h = p.h * 1e-3, t = p.t * 1e-3, L = p.L * 1e-3, f = p.f * 1e9, er = p.er;
+    const u = W / h, g = S / h, th = t / h, fn = f * h / 1e6;
+    // thickness correction (Jansen 1978)
+    let due = 0, duo = 0;
+    if (th > 0) { const du = (1.25 * th / PI) * (1 + log((2 + (4 * PI * u - 2) / (1 + exp(-100 * (u - 1 / (2 * PI))))) / th)), dt = th / (g * er);
+      due = du * (1 - 0.5 * exp(-0.69 * du / dt)); duo = due + dt; }
+    const ue = u + due, uo = u + duo;
+    const s1 = msCore(W, h, 0, er, f);                            // zero-thickness single line
+    // static even/odd effective permittivity
+    const v = ue * (20 + g * g) / (10 + g * g) + g * exp(-g), v3 = v * v * v, v4 = v3 * v;
+    const ae = 1 + log((v4 + v * v / 2704) / (v4 + 0.432)) / 49 + log(1 + v3 / 5929.741) / 18.7, be = 0.564 * pow((er - 0.9) / (er + 3), 0.053);
+    const eeE0 = 0.5 * (er + 1) + 0.5 * (er - 1) * (pow(1 + 10 / v, -ae * be) - dqT(ue, th));
+    const bo = 0.747 * er / (0.15 + er), co = bo - (bo - 0.207) * exp(-0.414 * uo), dO = 0.593 + 0.694 * exp(-0.562 * uo);
+    const qo = exp(-co * pow(g, dO)) - dqT(uo, th), ao = 0.7287 * (s1.ee0 - 0.5 * (er + 1)) * (1 - exp(-0.179 * uo));
+    const eeO0 = (0.5 * (er + 1) + ao - s1.ee0) * qo + s1.ee0;
+    // static even/odd impedances
+    const Q1 = 0.8695 * pow(ue, 0.194), Q2 = 1 + 0.7519 * g + 0.189 * pow(g, 2.31);
+    const Q3 = 0.1975 + pow(16.6 + pow(8.4 / g, 6), -0.387) + log(pow(g, 10) / (1 + pow(g / 3.4, 10))) / 241;
+    const Q4 = 2 * Q1 / (Q2 * (exp(-g) * pow(ue, Q3) + (2 - exp(-g)) * pow(ue, -Q3)));
+    const Ze0 = s1.Z00 * sqrt(s1.ee0 / eeE0) / (1 - sqrt(s1.ee0) * Q4 * s1.Z00 / ZF0);
+    const Q5 = 1.794 + 1.14 * log(1 + 0.638 / (g + 0.517 * pow(g, 2.43))), Q6 = 0.2305 + log(pow(g, 10) / (1 + pow(g / 5.8, 10))) / 281.3 + log(1 + 0.598 * pow(g, 1.154)) / 5.1;
+    const Q7 = (10 + 190 * g * g) / (1 + 82.3 * g * g * g), Q8 = exp(-6.5 - 0.95 * log(g) - pow(g / 0.15, 5)), Q9 = log(Q7) * (Q8 + 1 / 16.5);
+    const Q10 = (Q2 * Q4 - Q5 * exp(log(uo) * Q6 * pow(uo, -Q9))) / Q2;
+    const Zo0 = s1.Z00 * sqrt(s1.ee0 / eeO0) / (1 - sqrt(s1.ee0) * Q10 * s1.Z00 / ZF0);
+    // dispersion of permittivity (Kirschning & Jansen 1984)
+    const P1 = 0.27488 + (0.6315 + 0.525 / pow(1 + 0.0157 * fn, 20)) * u - 0.065683 * exp(-8.7513 * u), P2 = 0.33622 * (1 - exp(-0.03442 * er));
+    const P3 = 0.0363 * exp(-4.6 * u) * (1 - exp(-pow(fn / 38.7, 4.97))), P4 = 1 + 2.751 * (1 - exp(-pow(er / 15.916, 8)));
+    const P5 = 0.334 * exp(-3.3 * pow(er / 15, 3)) + 0.746, P6 = P5 * exp(-pow(fn / 18, 0.368));
+    const P7 = 1 + 4.069 * P6 * pow(g, 0.479) * exp(-1.347 * pow(g, 0.595) - 0.17 * pow(g, 2.5));
+    const Fe = P1 * P2 * pow((P3 * P4 + 0.1844 * P7) * fn, 1.5763), eeE = er - (er - eeE0) / (1 + Fe);
+    const P8 = 0.7168 * (1 + 1.076 / (1 + 0.0576 * (er - 1))), P9 = P8 - 0.7913 * (1 - exp(-pow(fn / 20, 1.424))) * atan(2.481 * pow(er / 8, 0.946));
+    const P10 = 0.242 * pow(er - 1, 0.55), P11 = 0.6366 * (exp(-0.3401 * fn) - 1) * atan(1.263 * pow(u / 3, 1.629)), P12 = P9 + (1 - P9) / (1 + 1.183 * pow(u, 1.376));
+    const P13 = 1.695 * P10 / (0.414 + 1.605 * P10), P14 = 0.8928 + 0.1072 * (1 - exp(-0.42 * pow(fn / 20, 3.215)));
+    const P15 = Math.abs(1 - 0.8928 * (1 + P11) * P12 * exp(-P13 * pow(g, 1.092)) / P14);
+    const Fo = P1 * P2 * pow((P3 * P4 + 0.1844) * fn * P15, 1.5763), eeO = er - (er - eeO0) / (1 + Fo);
+    // dispersion of impedances
+    const Q11 = 0.893 * (1 - 0.3 / (1 + 0.7 * (er - 1))), Q12 = 2.121 * (pow(fn / 20, 4.91) / (1 + Q11 * pow(fn / 20, 4.91))) * exp(-2.87 * g) * pow(g, 0.902);
+    const Q13 = 1 + 0.038 * pow(er / 8, 5.1), Q14 = 1 + 1.203 * pow(er / 15, 4) / (1 + pow(er / 15, 4));
+    const Q15 = 1.887 * exp(-1.5 * pow(g, 0.84)) * pow(g, Q14) / (1 + 0.41 * pow(fn / 15, 3) * pow(u, 2 / Q13) / (0.125 + pow(u, 1.626 / Q13)));
+    const Q16 = (1 + 9 / (1 + 0.403 * pow(er - 1, 2))) * Q15, Q17 = 0.394 * (1 - exp(-1.47 * pow(u / 7, 0.672))) * (1 - exp(-4.25 * pow(fn / 20, 1.87)));
+    const Q18 = 0.61 * (1 - exp(-2.13 * pow(u / 8, 1.593))) / (1 + 6.544 * pow(g, 4.17)), Q19 = 0.21 * pow(g, 4) / ((1 + 0.18 * pow(g, 4.9)) * (1 + 0.1 * u * u) * (1 + pow(fn / 24, 3)));
+    const Q20 = (0.09 + 1 / (1 + 0.1 * pow(er - 1, 2.7))) * Q19, Q21 = Math.abs(1 - 42.54 * pow(g, 0.133) * exp(-0.812 * g) * pow(u, 2.5) / (1 + 0.033 * pow(u, 2.5)));
+    const re = pow(fn / 28.843, 12), qe = 0.016 + pow(0.0514 * er * Q21, 4.524), pe = 4.766 * exp(-3.228 * pow(u, 0.641));
+    const de = 5.086 * qe * (re / (0.3838 + 0.386 * qe)) * (exp(-22.2 * pow(u, 1.92)) / (1 + 1.2992 * re)) * (pow(er - 1, 6) / (1 + 10 * pow(er - 1, 6)));
+    const Ce = 1 + 1.275 * (1 - exp(-0.004625 * pe * pow(er, 1.674) * pow(fn / 18.365, 2.745))) - Q12 + Q16 - Q17 + Q18 + Q20;
+    const R1 = 0.03891 * pow(er, 1.4), R2 = 0.267 * pow(u, 7), R7 = 1.206 - 0.3144 * exp(-R1) * (1 - exp(-R2)), R10 = 0.00044 * pow(er, 2.136) + 0.0184;
+    let tf = pow(fn / 19.47, 6); const R11 = tf / (1 + 0.0962 * tf), R12 = 1 / (1 + 0.00245 * u * u), R15 = 0.707 * R10 * pow(fn / 12.3, 1.097);
+    const R16 = 1 + 0.0503 * er * er * R11 * (1 - exp(-pow(u / 15, 6))), Q0 = R7 * (1 - 1.1241 * (R12 / R16) * exp(-0.026 * pow(fn, 1.15656) - R15));
+    const Ze = Ze0 * pow(0.9408 * pow(s1.eef, Ce) - 0.9603, Q0) / pow((0.9408 - de) * pow(s1.ee0, Ce) - 0.9603, Q0);
+    const Q29 = 15.16 / (1 + 0.196 * pow(er - 1, 2)); tf = pow(er - 1, 3); const Q28 = 0.149 * tf / (94.5 + 0.038 * tf);
+    tf = pow(er - 1, 1.5); const Q27 = 0.4 * pow(g, 0.84) * (1 + 2.5 * tf / (5 + tf)); tf = pow((er - 1) / 13, 12); const Q26 = 30 - 22.2 * (tf / (1 + 3 * tf)) - Q29;
+    tf = (er - 1) * (er - 1); const Q25 = (0.3 * fn * fn / (10 + fn * fn)) * (1 + 2.333 * tf / (5 + tf));
+    const Q24 = 2.506 * Q28 * pow(u, 0.894) * pow((1 + 1.3 * u) * fn / 99.25, 4.29) / (3.575 + pow(u, 0.894));
+    const Q23 = 1 + 0.005 * fn * Q27 / ((1 + 0.812 * pow(fn / 15, 1.9)) * (1 + 0.025 * u * u)), Q22 = 0.925 * pow(fn / Q26, 1.536) / (1 + 0.3 * pow(fn / 30, 1.536));
+    const Zo = s1.Zf + (Zo0 * pow(eeO / eeO0, Q22) - s1.Zf * Q23) / (1 + Q24 + pow(0.46 * g, 2.2) * Q25);
+    // losses
+    const d = skin(f, p.rho), K = exp(-1.2 * pow((Ze0 * sqrt(eeE0) + Zo0 * sqrt(eeO0)) / (2 * ZF0), 0.7));
+    const Rs = (p.rho / d) * (1 + (2 / PI) * atan(1.4 * pow((p.rough || 0) * 1e-3 / d, 2)));
+    const cond = (Zh0, ee) => (20 * PI / Math.LN10) * f * sqrt(ee) / (C0 * ((PI * Zh0 * W * f) / (Rs * C0 * K))) * L;
+    const diel = ee => (20 * PI / Math.LN10) * (f / C0) * (er / sqrt(ee)) * ((ee - 1) / (er - 1)) * p.tand * L;
+    return { Ze, Zo, Ze0, Zo0, eeE, eeO, delayE: delay(eeE), delayO: delay(eeO), condE: cond(Ze0 * sqrt(eeE0), eeE0), condO: cond(Zo0 * sqrt(eeO0), eeO0),
+      dielE: diel(eeE0), dielO: diel(eeO0), skin: d * 1e6, angE: 360 * L * f * sqrt(eeE) / C0, angO: 360 * L * f * sqrt(eeO) / C0,
+      lamE: C0 / (f * sqrt(eeE)) * 1e3, lamO: C0 / (f * sqrt(eeO)) * 1e3 };
+  }
+
+  /* ---------- single stripline (centred strip) ---------- */
+  // one half of the stripline, strip to one ground plane (Qucs/KiCad). H, W, t metres; returns [Z, conductor loss dB/m]
+  function slHalf(H, W, t, er, f, sigma) {
+    const hmt = H - t; let ZL, ac = sqrt(f / sigma / 17.2);
+    if (W / hmt >= 0.35) {
+      ZL = W + (2 * H * log((2 * H - t) / hmt) - t * log(H * H / hmt / hmt - 1)) / PI; ZL = ZF0 * hmt / sqrt(er) / 4 / ZL;
+      ac *= 2.02e-6 * er * ZL / hmt; ac *= 1 + 2 * W / hmt + (H + t) / hmt / PI * log(2 * H / t - 1);
+    } else {
+      const inv = t / W > 1, tdw = inv ? W / t : t / W;
+      let de = 1 + tdw / PI * (1 + log(4 * PI / tdw)) + 0.236 * pow(tdw, 1.65); de *= (inv ? t : W) / 2;
+      ZL = ZF0 / 2 / PI / sqrt(er) * log(4 * H / PI / de);
+      ac *= 0.01141 / ZL / de; ac *= de / H + 0.5 + tdw / 2 / PI + 0.5 / PI * log(4 * PI / tdw) + 0.1947 * pow(tdw, 0.65) - 0.0767 * pow(tdw, 1.65);
+    }
+    return [ZL, ac];
+  }
+  // strip with its bottom a metres above the lower ground, plate spacing h
+  function slCore(W, h, t, er, f, sigma, a) {
+    const [z1, a1] = slHalf(2 * a + t, W, t, er, f, sigma), [z2, a2] = slHalf(2 * (h - a) - t, W, t, er, f, sigma);
+    return { Z: 2 / (1 / z1 + 1 / z2), ac: a1 + a2 };
+  }
+  function slAnalyze(p) {
+    const W = p.W * 1e-3, h = p.h * 1e-3, t = Math.max(p.t, 1e-6) * 1e-3, L = p.L * 1e-3, f = p.f * 1e9, er = p.er, sigma = 1 / p.rho;
+    const c = slCore(W, h, t, er, f, sigma, (h - t) / 2);
+    return { Z0: c.Z, eeff: er, delay: delay(er), cond: c.ac * L, diel: LOG2DB * L * (PI / C0) * f * sqrt(er) * p.tand, skin: skin(f, p.rho) * 1e6,
+      ang: 360 * L * f * sqrt(er) / C0, lamG: C0 / (f * sqrt(er)) * 1e3 };
+  }
+
+  /* ---------- coupled stripline (Cohn) ---------- */
+  function cslAnalyze(p) {
+    const w = p.W * 1e-3, s = p.S * 1e-3, h = p.h * 1e-3, t = p.t * 1e-3, L = p.L * 1e-3, f = p.f * 1e9, er = p.er, sigma = 1 / p.rho;
+    const ke = tanh(PI * w / (2 * h)) * tanh(PI * (w + s) / (2 * h)), ko = tanh(PI * w / (2 * h)) * coth(PI * (w + s) / (2 * h));
+    const Ze0 = (ZF0 / (4 * sqrt(er))) * ellK(sqrt(1 - ke * ke)) / ellK(ke), Zo0 = (ZF0 / (4 * sqrt(er))) * ellK(sqrt(1 - ko * ko)) / ellK(ko);
+    let Ze = Ze0, Zo = Zo0;
+    const single = slCore(w, h, Math.max(t, 1e-9), er, f, sigma, h / 2);      // KiCad's reference strip
+    if (t > 0) {
+      const Zwt = single.Z, Zw0 = (ZF0 / (4 * sqrt(er))) * ellK(sech(PI * w / (2 * h))) / ellK(tanh(PI * w / (2 * h)));
+      const r = t / h, Cft = (E0 * er / PI) * ((2 / (1 - r)) * log(1 / (1 - r) + 1) - (1 / (1 - r) - 1) * log(1 / pow(1 - r, 2) - 1)), Cf0 = (E0 * er / PI) * 2 * Math.LN2;
+      Ze = 1 / (1 / Zwt - (Cft / Cf0) * (1 / Zw0 - 1 / Ze0));
+      const eta = ZF0 / sqrt(er);
+      Zo = s / t >= 5 ? 1 / (1 / Zwt + (Cft / Cf0) * (1 / Zo0 - 1 / Zw0))
+        : 1 / (1 / Zo0 + (1 / Zwt - 1 / Zw0) - (2 / eta) * (Cft - Cf0) / (E0 * er) + (2 * t) / (eta * s));
+    }
+    const diel = LOG2DB * (PI / C0) * f * sqrt(er) * p.tand * L, lossS = single.ac * L;
+    return { Ze, Zo, eeE: er, eeO: er, delayE: delay(er), delayO: delay(er), condE: lossS * single.Z / Ze, condO: lossS * single.Z / Zo, dielE: diel, dielO: diel,
+      skin: skin(f, p.rho) * 1e6, angE: 360 * L * f * sqrt(er) / C0, angO: 360 * L * f * sqrt(er) / C0, lamE: C0 / (f * sqrt(er)) * 1e3, lamO: C0 / (f * sqrt(er)) * 1e3 };
+  }
+
+  /* ---------- synthesis ---------- */
+  // single line: Z falls as W grows, so bisect on log W
+  function synth1(an, p, Z) {
+    let lo = Math.log(p.h * 1e-4), hi = Math.log(p.h * 60);
+    const z = lw => an(Object.assign({}, p, { W: Math.exp(lw), L: 1 })).Z0;
+    if (!(z(lo) > Z && z(hi) < Z)) return null;
+    for (let i = 0; i < 80; i++) { const m = (lo + hi) / 2; if (z(m) > Z) lo = m; else hi = m; }
+    return Math.exp((lo + hi) / 2);
+  }
+  // coupled: find W and S that give Ze and Zo. Coarse grid in log space, then damped Newton.
+  function synth2(an, p, Ze, Zo) {
+    const ev = (lw, ls) => { const r = an(Object.assign({}, p, { W: Math.exp(lw), S: Math.exp(ls), L: 1 })); return [Math.log(r.Ze / Ze), Math.log(r.Zo / Zo)]; };
+    const nrm = e => isFinite(e[0]) && isFinite(e[1]) ? Math.hypot(e[0], e[1]) : Infinity;
+    const lh = Math.log(p.h), A = lh + Math.log(1e-3), B = lh + Math.log(20);
+    const grid = [];
+    for (let i = 0; i <= 28; i++) for (let j = 0; j <= 28; j++) { const lw = A + (B - A) * i / 28, ls = A + (B - A) * j / 28; grid.push([lw, ls, nrm(ev(lw, ls))]); }
+    grid.sort((a, b) => a[2] - b[2]);
+    const newton = (x, y) => {
+      let e = ev(x, y), err = nrm(e);
+      for (let it = 0; it < 100 && err > 1e-8; it++) {
+        const dh = 1e-6, ex = ev(x + dh, y), ey = ev(x, y + dh);
+        const j11 = (ex[0] - e[0]) / dh, j21 = (ex[1] - e[1]) / dh, j12 = (ey[0] - e[0]) / dh, j22 = (ey[1] - e[1]) / dh, det = j11 * j22 - j12 * j21;
+        if (!isFinite(det) || Math.abs(det) < 1e-16) break;
+        let dx = (-e[0] * j22 + e[1] * j12) / det, dy = (-e[1] * j11 + e[0] * j21) / det;
+        const st = Math.max(Math.abs(dx), Math.abs(dy)); if (st > 0.5) { dx *= 0.5 / st; dy *= 0.5 / st; }
+        let lam = 1, ok = false;
+        for (let k = 0; k < 30; k++) { const e2 = ev(x + lam * dx, y + lam * dy), n2 = nrm(e2); if (n2 < err) { x += lam * dx; y += lam * dy; e = e2; err = n2; ok = true; break; } lam /= 2; }
+        if (!ok) break;
+      }
+      return [x, y, err];
+    };
+    let best = [grid[0][0], grid[0][1], Infinity];
+    for (const g of grid.slice(0, 8)) { const r = newton(g[0], g[1]); if (r[2] < best[2]) best = r; if (best[2] < 1e-6) break; }
+    const [x, y, err] = best;
+    // err is the log error; < 2% means close enough (coupled stripline has a step in Zodd at S = 5T)
+    return { W: Math.exp(x), S: Math.exp(y), ok: err < 0.02, exact: err < 1e-5, err };
+  }
+
+  /* ---------- one call for the page ---------- */
+  const KIND = { ms: msAnalyze, cms: cmsAnalyze, sl: slAnalyze, csl: cslAnalyze };
+  const coupled = k => k === 'cms' || k === 'csl';
+  function analyze(kind, p) {
+    const r = KIND[kind](p);
+    if (coupled(kind)) Object.assign(r, { Zdiff: 2 * r.Zo, Zcomm: r.Ze / 2, Z0: sqrt(r.Ze * r.Zo), k: (r.Ze - r.Zo) / (r.Ze + r.Zo), CdB: -20 * Math.log10((r.Ze - r.Zo) / (r.Ze + r.Zo)), ang: sqrt(r.angE * r.angO) });
+    return r;
+  }
+  // target: {Z0, deg} or {Ze, Zo, deg}. Returns {W, S?, L, ok}
+  function synthesize(kind, p, target) {
+    let W, S, ok = true;
+    let exact = true;
+    if (coupled(kind)) { const r = synth2(KIND[kind], p, target.Ze, target.Zo); W = r.W; S = r.S; ok = r.ok; exact = r.exact; }
+    else { W = synth1(KIND[kind], p, target.Z0); ok = W != null; }
+    if (!ok || !W) return { ok: false, W, S };
+    const one = analyze(kind, Object.assign({}, p, { W, S, L: 1 }));            // angle per mm
+    const L = target.deg / one.ang;
+    return { ok: true, exact, W, S, L };
+  }
+  // ideal coupled-line coupler numbers from coupling in dB
+  function fromCoupling(CdB, z0) { const c = pow(10, -CdB / 20); return { Ze: z0 * sqrt((1 + c) / (1 - c)), Zo: z0 * sqrt((1 - c) / (1 + c)), c }; }
+  return { analyze, synthesize, fromCoupling, coupled, ellK };
+})();
+if (typeof module !== 'undefined') module.exports = TL;
+
+</script>
+<script>
+// Line calculator page: microstrip, coupled microstrip, stripline, coupled stripline.
+// Analyze (size → impedance) runs live; Synthesize (impedance → size) on a button, like KiCad.
+(() => {
+  const $ = id => document.getElementById(id);
+  const KEY = 'rfcd-lines', MODEKEY = 'rfcd-mode';
+  const TYPES = {
+    ms: ['Microstrip', 'One track over a ground plane'],
+    cms: ['Coupled microstrip', 'Two tracks side by side, for couplers and diff pairs'],
+    sl: ['Stripline', 'One track buried between two grounds'],
+    csl: ['Coupled stripline', 'Two buried tracks side by side']
+  };
+  const PRE = { 'fr4-16': [4.4, 0.02, 1.6, 0.035, 'FR4, 1.6 mm'], 'fr4-08': [4.4, 0.02, 0.8, 0.035, 'FR4, 0.8 mm'], jlc4: [4.4, 0.02, 0.2104, 0.035, 'JLC 4-layer, 0.21 mm prepreg'], ro4350: [3.66, 0.0037, 0.508, 0.035, 'Rogers RO4350B, 0.508 mm'] };
+  const DEF = { kind: 'cms', pre: 'fr4-16', er: 4.4, tand: 0.02, h: 1.6, t: 0.035, f: 0.71, rho: 1.72e-8, rough: 0, wmin: 0.15,
+    W: 2.35, S: 0.16, L: 59, Z0: 50, Ze: 74.84, Zo: 33.4, deg: 90, cdb: 8.34, z0sys: 50 };
+  let s = Object.assign({}, DEF);
+  try { Object.assign(s, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) {}
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch (e) {} };
+  const n = (v, d = 4) => (Math.abs(v) >= 1000 ? v.toFixed(0) : (+v.toPrecision(d)).toString());
+  const fix = (v, d) => isFinite(v) ? v.toFixed(d) : '–';
+  const cpl = () => TL.coupled(s.kind), strip = () => s.kind === 'sl' || s.kind === 'csl';
+  const board = () => ({ er: s.er, tand: s.tand, h: s.h, t: s.t, f: s.f, rho: s.rho, rough: s.rough });
+
+  /* ---------- page skeleton ---------- */
+  const host = $('lines');
+  host.innerHTML = `
+<form class="panel" id="lf" autocomplete="off">
+  <h2>Line calculator</h2>
+  <fieldset class="fld"><legend>1 · Line type</legend>
+    <div class="seg stack">${Object.entries(TYPES).map(([k, [a, b]]) => `<label><input type="radio" name="lkind" value="${k}"><span><b>${a}</b><small>${b}</small></span></label>`).join('')}</div>
+  </fieldset>
+  <div class="xsec" id="l-xsec"></div>
+  <fieldset class="fld"><legend>2 · Board</legend>
+    <select id="l-pre" aria-label="Board preset">${Object.entries(PRE).map(([k, v]) => `<option value="${k}">${v[4]}</option>`).join('')}<option value="custom">Custom</option></select>
+    <div class="row two">
+      <label class="mini">εr<input type="number" id="l-er" step="any" min="1"></label>
+      <label class="mini">tan δ<input type="number" id="l-tand" step="any" min="0"></label>
+    </div>
+    <div class="row two">
+      <label class="mini"><span id="l-hlab">H, mm</span><input type="number" id="l-h" step="any" min="0"></label>
+      <label class="mini">T, copper, mm<input type="number" id="l-t" step="any" min="0"></label>
+    </div>
+    <label class="mini">Frequency, GHz<input type="number" id="l-f" step="any" min="0"></label>
+  </fieldset>
+  <details class="adv"><summary>More board settings</summary><div class="inner">
+    <label class="mini">Resistivity ρ, Ω·m<input type="number" id="l-rho" step="any" min="0"></label>
+    <label class="mini">Roughness, µm<input type="number" id="l-rough" step="any" min="0"></label>
+    <label class="mini">Fab minimum, mm<input type="number" id="l-wmin" step="any" min="0"></label>
+  </div></details>
+</form>
+<article class="sheet">
+  <section class="card"><div class="lc-two">
+    <div class="blk"><h3>Analyze: size → impedance</h3><p class="sub">Type the track sizes. Results update as you type.</p>
+      <div class="row lc-in">
+        <label class="mini">W, width, mm<input type="number" id="l-W" step="any" min="0"></label>
+        <label class="mini" id="l-Sbox">S, gap, mm<input type="number" id="l-S" step="any" min="0"></label>
+        <label class="mini">L, length, mm<input type="number" id="l-L" step="any" min="0"></label>
+      </div>
+      <div class="lc-big" id="l-big"></div>
+    </div>
+    <div class="blk"><h3>Synthesize: impedance → size</h3><p class="sub">Type the impedance you want and the electrical length, then find the sizes.</p>
+      <div class="row lc-in" id="l-tgt"></div>
+      <div class="row" style="margin-top:10px"><button type="button" class="btn pri" id="l-syn">Find the sizes</button><span class="hint" id="l-synmsg" aria-live="polite"></span></div>
+      <div id="l-cplbox"></div>
+    </div>
+  </div></section>
+  <section class="card"><div class="blk"><h3>Results</h3><div id="l-res"></div></div><div id="l-notes"></div></section>
+</article>`;
+
+  /* ---------- cross-section sketch (not to scale) ---------- */
+  function xsec() {
+    const two = cpl(), sl = strip(), W = 300, H = sl ? 132 : 112, y0 = sl ? 26 : 30, y1 = H - 24;
+    const tw = two ? 58 : 80, gap = two ? 34 : 0, tx = two ? (W - 2 * tw - gap) / 2 : (W - tw) / 2, ty = sl ? (y0 + y1) / 2 - 4 : y0 - 8;
+    let g = `<rect x="20" y="${y0}" width="${W - 40}" height="${y1 - y0}" fill="var(--board)" stroke="var(--rule-2)"/>`;
+    g += `<rect x="20" y="${y1}" width="${W - 40}" height="6" fill="var(--cu)"/>`;
+    if (sl) g += `<rect x="20" y="${y0 - 6}" width="${W - 40}" height="6" fill="var(--cu)"/>`;
+    const tr = x => `<rect x="${x}" y="${ty}" width="${tw}" height="8" fill="var(--cu)"/>`;
+    g += tr(tx) + (two ? tr(tx + tw + gap) : '');
+    const dim = (x1, x2, y, t) => `<line x1="${x1}" x2="${x2}" y1="${y}" y2="${y}" stroke="var(--accent)" stroke-width="1.2" marker-start="url(#ar)" marker-end="url(#ar)"/><text x="${(x1 + x2) / 2}" y="${y - 4}" text-anchor="middle">${t}</text>`;
+    const dy = sl ? ty - 6 : ty - 6;
+    g += dim(tx, tx + tw, dy, 'W'); if (two) g += dim(tx + tw, tx + tw + gap, dy, 'S');
+    g += `<line x1="${W - 30}" x2="${W - 30}" y1="${y0}" y2="${y1}" stroke="var(--accent)" stroke-width="1.2" marker-start="url(#ar)" marker-end="url(#ar)"/><text x="${W - 36}" y="${(y0 + y1) / 2 + 4}" text-anchor="end">H</text>`;
+    g += `<text x="${tx - 6}" y="${ty + 8}" text-anchor="end">T</text>`;
+    return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Cross-section of a ${TYPES[s.kind][0].toLowerCase()}"><defs><marker id="ar" viewBox="0 0 8 8" refX="4" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,1 L7,4 L0,7 z" fill="var(--accent)"/></marker></defs>${g}</svg>`;
+  }
+
+  /* ---------- form <-> state ---------- */
+  const NUMS = ['er', 'tand', 'h', 't', 'f', 'rho', 'rough', 'wmin', 'W', 'S', 'L'];
+  function toForm() {
+    document.querySelectorAll('input[name=lkind]').forEach(r => { r.checked = r.value === s.kind; });
+    $('l-pre').value = s.pre;
+    NUMS.forEach(k => { $('l-' + k).value = s[k]; });
+    $('l-Sbox').hidden = !cpl();
+    $('l-hlab').textContent = strip() ? 'H, ground to ground, mm' : 'H, substrate, mm';
+    $('l-xsec').innerHTML = xsec();
+    tgtForm();
+  }
+  function tgtForm() {
+    const f = (id, lab, v) => `<label class="mini">${lab}<input type="number" id="l-${id}" step="any" min="0" value="${v}"></label>`;
+    $('l-tgt').innerHTML = (cpl() ? f('Ze', 'Z even, Ω', s.Ze) + f('Zo', 'Z odd, Ω', s.Zo) : f('Z0', 'Z₀, Ω', s.Z0)) + f('deg', 'Electrical length, °', s.deg);
+    $('l-cplbox').innerHTML = cpl() ? `<div class="lc-cpl"><b>Start from the coupling you want</b>
+      <div class="row lc-in">
+        <label class="mini">Coupling, dB<input type="number" id="l-cdb" step="any" min="0.5" value="${s.cdb}"></label>
+        <label class="mini">System Z₀, Ω<input type="number" id="l-z0sys" step="any" min="1" value="${s.z0sys}"></label>
+      </div>
+      <div class="row chips"><button type="button" class="btn" data-c="8.34">8.34 dB · each half of a 3 dB tandem</button><button type="button" class="btn" data-c="10">10 dB</button><button type="button" class="btn" data-c="20">20 dB</button></div>
+      <p class="hint" id="l-cplhint"></p></div>` : '';
+    cplHint();
+  }
+  function cplHint() {
+    const h = $('l-cplhint'); if (!h) return;
+    const z = TL.fromCoupling(s.cdb, s.z0sys);
+    h.innerHTML = `A ${n(s.cdb, 3)} dB coupler in a ${n(s.z0sys)} Ω system needs Z even = ${fix(z.Ze, 2)} Ω and Z odd = ${fix(z.Zo, 2)} Ω (Z even × Z odd = Z₀²). These are filled in above.`;
+  }
+
+  /* ---------- analysis ---------- */
+  const row = (k, v, u, tip) => `<tr><td>${k}${tip ? `<small class="lc-tip">${tip}</small>` : ''}</td><td class="n">${v}</td><td class="n">${u || ''}</td></tr>`;
+  const row2 = (k, e, o, u, tip) => `<tr><td>${k}${tip ? `<small class="lc-tip">${tip}</small>` : ''}</td><td class="n">${e}</td><td class="n">${o}</td><td class="n">${u || ''}</td></tr>`;
+  function analyze() {
+    const p = Object.assign(board(), { W: s.W, S: s.S, L: s.L });
+    const bad = !(s.er >= 1) ? 'εr must be 1 or more.' : !(s.h > 0) ? 'H must be above 0.' : !(s.W > 0) ? 'W must be above 0.' : cpl() && !(s.S > 0) ? 'S must be above 0.' : !(s.f > 0) ? 'Frequency must be above 0.' : strip() && !(s.t < s.h) ? 'The copper must be thinner than H.' : '';
+    if (bad) { $('l-big').innerHTML = ''; $('l-res').innerHTML = `<div class="err">${bad}</div>`; $('l-notes').innerHTML = ''; return; }
+    const r = TL.analyze(s.kind, p), ang = cpl() ? r.ang : r.ang, warn = [];
+    if (s.W < s.wmin) warn.push(`W (${s.W} mm) is narrower than your fab minimum (${s.wmin} mm).`);
+    if (cpl() && s.S < s.wmin) warn.push(`The gap S (${s.S} mm) is smaller than your fab minimum (${s.wmin} mm).`);
+    if (cpl()) {
+      $('l-big').innerHTML = `<div class="lc-z"><span>Z even</span><b>${fix(r.Ze, 2)}</b><small>Ω</small></div><div class="lc-z"><span>Z odd</span><b>${fix(r.Zo, 2)}</b><small>Ω</small></div><div class="lc-z"><span>Coupling</span><b>${fix(r.CdB, 2)}</b><small>dB</small></div>`;
+      $('l-res').innerHTML = `<div class="scroll"><table><thead><tr><th></th><th class="n">Even mode</th><th class="n">Odd mode</th><th></th></tr></thead><tbody>
+        ${row2('Impedance', fix(r.Ze, 3), fix(r.Zo, 3), 'Ω', 'Both tracks driven the same way (even) or opposite (odd)')}
+        ${row2('Effective εr', fix(r.eeE, 4), fix(r.eeO, 4), '')}
+        ${row2('Unit propagation delay', fix(r.delayE, 2), fix(r.delayO, 2), 'ps/cm')}
+        ${row2('Wavelength on the board', fix(r.lamE, 2), fix(r.lamO, 2), 'mm')}
+        ${row2('Electrical length', fix(r.angE, 2), fix(r.angO, 2), '°')}
+        ${row2('Conductor loss', fix(r.condE, 4), fix(r.condO, 4), 'dB')}
+        ${row2('Dielectric loss', fix(r.dielE, 4), fix(r.dielO, 4), 'dB')}
+      </tbody></table></div>
+      <div class="scroll" style="margin-top:14px"><table><tbody>
+        ${row('Coupling, C = (Ze − Zo)/(Ze + Zo)', `${fix(r.k, 4)} = ${fix(r.CdB, 2)} dB`, '', 'What a quarter-wave of this pair couples across')}
+        ${row('Matched to √(Ze·Zo)', fix(r.Z0, 2), 'Ω', 'The system impedance this pair suits as a coupler')}
+        ${row('Differential impedance, 2·Zo', fix(r.Zdiff, 2), 'Ω')}
+        ${row('Common-mode impedance, Ze/2', fix(r.Zcomm, 2), 'Ω')}
+        ${row('Electrical length, average', fix(r.ang, 2), '°')}
+        ${row('Skin depth', fix(r.skin, 3), 'µm')}
+      </tbody></table></div>`;
+    } else {
+      $('l-big').innerHTML = `<div class="lc-z"><span>Z₀</span><b>${fix(r.Z0, 2)}</b><small>Ω</small></div><div class="lc-z"><span>Electrical length</span><b>${fix(r.ang, 1)}</b><small>°</small></div><div class="lc-z"><span>λ/4 on the board</span><b>${fix(r.lamG / 4, 2)}</b><small>mm</small></div>`;
+      $('l-res').innerHTML = `<div class="scroll"><table><tbody>
+        ${row('Impedance Z₀', fix(r.Z0, 3), 'Ω', strip() ? '' : `${fix(r.Z0static, 3)} Ω at DC; microstrip impedance rises slowly with frequency`)}
+        ${row('Effective εr', fix(r.eeff, 4), '', strip() ? 'A stripline is fully inside the dielectric, so it equals εr' : 'Part of the field is in air, so it is below εr')}
+        ${row('Unit propagation delay', fix(r.delay, 2), 'ps/cm')}
+        ${row('Wavelength on the board', fix(r.lamG, 2), 'mm')}
+        ${row('Quarter-wave length', fix(r.lamG / 4, 3), 'mm')}
+        ${row('Electrical length of L', fix(r.ang, 2), '°')}
+        ${row('Conductor loss', fix(r.cond, 4), 'dB')}
+        ${row('Dielectric loss', fix(r.diel, 4), 'dB')}
+        ${row('Skin depth', fix(r.skin, 3), 'µm')}
+      </tbody></table></div>`;
+    }
+    notes(r, warn);
+  }
+  function notes(r, warn) {
+    const li = [];
+    warn.forEach(w => li.push(`<li class="crit">${w}</li>`));
+    if (cpl()) {
+      li.push(`<li><b>Even and odd, in plain words.</b> Drive both tracks with the same signal and they push their fields away from each other: that is the even mode, with the higher impedance. Drive them opposite and the field jumps across the gap: the odd mode, lower impedance. The bigger the difference, the stronger the coupling. A smaller gap makes the difference bigger.</li>`);
+      if (s.kind === 'cms') li.push(`<li><b>Microstrip modes travel at different speeds</b> (εeff ${fix(r.eeE, 2)} even and ${fix(r.eeO, 2)} odd), because the odd mode has more of its field in the air. That spoils the isolation (directivity) of a microstrip coupler. Stripline does not have this problem: both modes travel at the same speed.</li>`);
+      // tandem explanation with real numbers for this board
+      const p = board(), z = s.z0sys, t3 = TL.fromCoupling(3.01, z), t8 = TL.fromCoupling(8.34, z);
+      const a = TL.synthesize(s.kind, p, { Ze: t3.Ze, Zo: t3.Zo, deg: 90 }), b = TL.synthesize(s.kind, p, { Ze: t8.Ze, Zo: t8.Zo, deg: 90 });
+      const g = x => x && x.ok ? (x.S < 0.01 ? `${(x.S * 1000).toFixed(1)} µm` : `${x.S.toFixed(3)} mm`) : 'not reachable';
+      li.push(`<li><b>Why a tandem for 3 dB.</b> On this board one 3 dB section needs Z even ${fix(t3.Ze, 1)} Ω and Z odd ${fix(t3.Zo, 1)} Ω: a gap of <b>${g(a)}</b>, which no normal PCB can make. Two 8.34 dB sections joined in tandem add up to 3 dB, and each needs a gap of <b>${g(b)}</b>${b && b.ok ? ` with W ${b.W.toFixed(3)} mm and a quarter-wave of ${b.L.toFixed(2)} mm` : ''}.</li>`);
+    } else {
+      li.push(`<li><b>Wider track, lower impedance.</b> A wider track has more capacitance to ground, so Z₀ drops. A thicker substrate (bigger H) does the opposite.</li>`);
+    }
+    li.push(`<li class="dim">Same models as the KiCad PCB calculator: ${{ ms: 'Hammerstad–Jensen with Kirschning–Jansen dispersion', cms: 'Kirschning–Jansen coupled microstrip with Jansen’s thickness correction', sl: 'Wheeler and Cohn finite-thickness stripline', csl: 'Cohn’s coupled stripline with the fringe-capacitance thickness correction' }[s.kind]}. No solder mask and no top cover${strip() ? '; the strip sits in the middle' : ''}.</li>`);
+    $('l-notes').innerHTML = `<ul class="lc-notes">${li.join('')}</ul>`;
+  }
+
+  /* ---------- synthesis ---------- */
+  function synth() {
+    const msg = $('l-synmsg'), p = board();
+    const tgt = cpl() ? { Ze: s.Ze, Zo: s.Zo, deg: s.deg } : { Z0: s.Z0, deg: s.deg };
+    if (cpl() && !(s.Ze > s.Zo)) { msg.innerHTML = '<span class="bad-t">Z even must be bigger than Z odd.</span>'; return; }
+    const r = TL.synthesize(s.kind, p, tgt);
+    if (!r.ok) { msg.innerHTML = `<span class="bad-t">Can't reach that on this board: the tracks would be far too thin or too close. Try a thicker board or weaker coupling.</span>`; return; }
+    s.W = +r.W.toPrecision(4); if (cpl()) s.S = +r.S.toPrecision(4); s.L = +r.L.toPrecision(5); save();
+    NUMS.forEach(k => { $('l-' + k).value = s[k]; });
+    msg.innerHTML = `<span class="ok-t">✓</span> W ${s.W} mm${cpl() ? `, S ${s.S} mm` : ''}, L ${s.L} mm. Copied into Analyze.${r.exact === false ? ' <span class="bad-t">Closest possible: the stripline model has a small step when S = 5 × T.</span>' : ''}`;
+    analyze();
+  }
+
+  /* ---------- events ---------- */
+  $('lf').addEventListener('input', e => {
+    const id = e.target.id;
+    if (e.target.name === 'lkind') { s.kind = e.target.value; toForm(); }
+    else if (id === 'l-pre') { s.pre = e.target.value; const v = PRE[s.pre]; if (v) { [s.er, s.tand, s.h, s.t] = v; toForm(); } }
+    else if (id && id.startsWith('l-')) { const k = id.slice(2); if (NUMS.includes(k)) { s[k] = parseFloat(e.target.value); if (['er', 'tand', 'h', 't'].includes(k)) { s.pre = 'custom'; $('l-pre').value = 'custom'; } } }
+    save(); analyze();
+  });
+  host.querySelector('.sheet').addEventListener('input', e => {
+    const k = e.target.id && e.target.id.slice(2);
+    if (k in s) s[k] = parseFloat(e.target.value);
+    if (k === 'cdb' || k === 'z0sys') { const z = TL.fromCoupling(s.cdb, s.z0sys); if (isFinite(z.Ze)) { s.Ze = +z.Ze.toFixed(3); s.Zo = +z.Zo.toFixed(3); $('l-Ze').value = s.Ze; $('l-Zo').value = s.Zo; } cplHint(); }
+    save(); if (['W', 'S', 'L'].includes(k)) analyze();
+  });
+  host.querySelector('.sheet').addEventListener('click', e => {
+    if (e.target.id === 'l-syn') synth();
+    const c = e.target.dataset && e.target.dataset.c;
+    if (c) { s.cdb = +c; $('l-cdb').value = c; const z = TL.fromCoupling(s.cdb, s.z0sys); s.Ze = +z.Ze.toFixed(3); s.Zo = +z.Zo.toFixed(3); $('l-Ze').value = s.Ze; $('l-Zo').value = s.Zo; cplHint(); save(); }
+  });
+  host.querySelector('.sheet').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.closest('#l-tgt, .lc-cpl')) { e.preventDefault(); synth(); } });
+  $('lf').addEventListener('submit', e => e.preventDefault());
+
+  /* ---------- mode switch (coupler designer / line calculator) ---------- */
+  function setMode(m) {
+    const lines = m === 'lines';
+    host.hidden = !lines; $('designer').hidden = lines;
+    document.querySelectorAll('.modes button').forEach(b => b.setAttribute('aria-current', b.dataset.mode === m ? 'page' : 'false'));
+    try { localStorage.setItem(MODEKEY, m); } catch (e) {}
+    if (lines) analyze();
+  }
+  document.querySelectorAll('.modes button').forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
+  let start = 'design'; try { start = localStorage.getItem(MODEKEY) || 'design'; } catch (e) {}
+  if (location.hash === '#lines') start = 'lines';
+  toForm(); setMode(start);
+  window.__lc = { get s() { return s; }, analyze, synth, setMode };
+})();
 
 </script>
 <script>
