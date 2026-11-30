@@ -3,6 +3,7 @@
 const RF = (() => {
   const C0 = 299792458, ETA0 = 376.730313668, MU0 = 4e-7 * Math.PI, RHO_CU = 1.72e-8;
   const rad = d => d * Math.PI / 180;
+  const num2 = v => (+v.toPrecision(3)).toString();
 
   /* ---------- seeded random numbers (so results repeat) ---------- */
   function rng(seed) {
@@ -174,6 +175,17 @@ const RF = (() => {
   // returns { s11, s22, iso, thru, coup, imb, phErr }
   // split: how many dB more output 1 (port 2) should get than output 2 (port 3); imb is the error from that
   function figures(circuit, S, split = 0) {
+    if (circuit === 'wilkinson' && S.np > 3) {
+      // N-way: strongest and weakest output, worst output match, worst isolation over every output pair,
+      // amplitude spread and phase spread between outputs
+      let hi = -1e9, lo = 1e9, s22 = -1e9, iso = -1e9, p0 = ph(S, 2, 1), pmin = 0, pmax = 0;
+      for (let j = 2; j <= S.np; j++) {
+        const t = dB(S, j, 1); hi = Math.max(hi, t); lo = Math.min(lo, t); s22 = Math.max(s22, dB(S, j, j));
+        const dp = wrap(ph(S, j, 1) - p0); pmin = Math.min(pmin, dp); pmax = Math.max(pmax, dp);
+        for (let k = j + 1; k <= S.np; k++) iso = Math.max(iso, dB(S, k, j));
+      }
+      return { s11: dB(S, 1, 1), s22, iso, thru: hi, coup: lo, imb: hi - lo, phErr: pmax - pmin, nway: S.np - 1 };
+    }
     if (circuit === 'wilkinson') {
       const a = dB(S, 2, 1), b = dB(S, 3, 1);
       return { s11: dB(S, 1, 1), s22: Math.max(dB(S, 2, 2), dB(S, 3, 3)), iso: dB(S, 3, 2), thru: a, coup: b, imb: Math.abs(a - b - split), phErr: Math.abs(wrap(ph(S, 2, 1) - ph(S, 3, 1))) };
@@ -184,6 +196,7 @@ const RF = (() => {
   }
   // how far a single frequency point is from the spec, in dB-like units. <= 0 means it passes.
   function violation(circuit, F, spec) {
+    if (F.nway) return Math.max(Math.max(F.s11, F.s22, F.iso) + spec.rl, (F.imb - spec.imb) * 6, F.phErr - spec.ph);
     if (circuit === 'wilkinson') return spec.split ? Math.max(Math.max(F.s11, F.s22, F.iso) + spec.rl, (F.imb - spec.imb) * 6) : Math.max(F.s11, F.s22, F.iso) + spec.rl;
     return Math.max(F.s11 + spec.rl, F.iso + spec.rl, (F.imb - spec.imb) * 6, (F.phErr - spec.ph));
   }
@@ -394,7 +407,142 @@ const RF = (() => {
 
     let structure;   // function(values, add) placing elements; add.L/C/R/TL(a,b,paramIndex,theta)
     const split = cfg.split || 0; d.split = split; d.unequal = Math.abs(split) > 1e-9;
-    if (circuit === 'wilkinson' && d.unequal) {
+    if (circuit === 'wilkinson' && (cfg.ways || 2) > 2) {
+      const W = cfg.ways, topo = cfg.topo === 'tree' ? 'tree' : 'star';
+      d.ways = W; d.topo = topo; d.split = 0; d.unequal = false;
+      // drawing plan shared by the page schematic and the Qucs-S export (Qucs grid units)
+      const SPr = lumped ? 340 : 240, Sx = lumped ? 200 : 220, JOG = lumped ? 80 : 40, x0 = 200, r10 = v => Math.round(v / 10) * 10;
+      const sch = d.sch = { pos: {}, portDir: {}, shunt: {}, rowFirst: {}, jog: {}, jogLen: JOG, names: {} };
+      if (topo === 'star') {
+        // Wilkinson's original N-way: N quarter-wave arms of Z0·√N, each output tied to one centre point by Z0
+        const Z = z0 * Math.sqrt(W); d.N = 1; d.proto = { Z, R: z0, ways: W }; d.zlist = [[Z, 'each arm']];
+        const out = j => 2 + j * m + m - 1, centre = 2 + W * m;
+        d.n = centre; d.ports = [1].concat(Array.from({ length: W }, (_, j) => out(j)));
+        const iR = () => P('R1', 'R', 'Isolation resistor from each output to the common centre point', W, z0);
+        if (lumped) {
+          const iL = P('L1', 'L', 'Series inductor in each arm', W * m, cellL(Z)), iC0 = P('C0', 'C', 'Shunt capacitor at the input', 1, W * cellC(Z));
+          const iC1 = P('C1', 'C', 'Shunt capacitor at each output', W, cellC(Z)), iCm = m > 1 ? P('C2', 'C', 'Shunt capacitor between the inductors of each arm', W * (m - 1), 2 * cellC(Z)) : -1, iRr = iR();
+          structure = add => {
+            add.C(1, 0, iC0);
+            for (let j = 0; j < W; j++) { let prev = 1; for (let c = 0; c < m; c++) { const nd = 2 + j * m + c; add.L(prev, nd, iL); add.C(nd, 0, c === m - 1 ? iC1 : iCm); prev = nd; } add.R(out(j), centre, iRr); }
+          };
+        } else {
+          const iZ = P('TL1', 'Z', 'Quarter-wave arm to each output', W, Z, { theta: 90 }), iRr = iR();
+          structure = add => { for (let j = 0; j < W; j++) { add.TL(1, out(j), iZ, 90); add.R(out(j), centre, iRr); } };
+        }
+        const ys = Array.from({ length: W }, (_, j) => 200 + j * SPr), ym = r10((ys[0] + ys[W - 1]) / 2), x1 = x0 + JOG + m * Sx, xc = x1 + 160;
+        sch.pos[1] = [x0, ym]; sch.portDir[1] = 'L'; sch.shunt[1] = ['U', 'D']; sch.jog[1] = true;
+        for (let j = 0; j < W; j++) for (let c = 0; c < m; c++) { const nd = 2 + j * m + c; sch.pos[nd] = [x0 + JOG + (c + 1) * Sx, ys[j]]; sch.shunt[nd] = c === m - 1 ? ['U'] : ['U', 'D']; }
+        for (let j = 0; j < W; j++) sch.portDir[out(j)] = 'D';
+        sch.pos[centre] = [xc, ys[0]]; sch.rowFirst[centre] = true;
+      } else {
+        // tree of 2-way Wilkinsons. Each stage splits n outputs into ceil(n/2) + floor(n/2); an uneven stage
+        // uses the unequal-split design. Short paths get a Z0 phase-matching line so all outputs arrive in phase.
+        const stages = [], leaves = [];
+        const mk = (n, depth) => {
+          const big = Math.ceil(n / 2), small = n - big, sdb = big === small ? 0 : 10 * Math.log10(big / small);
+          const ccfg = Object.assign({}, cfg, { ways: 2, split: sdb, sections: sdb ? 1 : cfg.sections, spec: Object.assign({}, cfg.spec, { split: sdb }) });
+          const st = { n, big, small, sdb, depth, child: makeDesign(ccfg), kids: [] };
+          st.delay = sdb ? 180 : 90 * st.child.N;                   // degrees at f0 through each branch
+          stages.push(st);
+          st.kids = [big, small].map(k => k > 1 ? mk(k, depth + 1) : null);
+          return st;
+        };
+        const root = mk(W, 0);
+        // names in breadth-first order: A is the input stage
+        const bfs = [root]; for (let i = 0; i < bfs.length; i++) bfs[i].kids.forEach(k => k && bfs.push(k));
+        bfs.forEach((st, i) => { st.name = String.fromCharCode(65 + i); });
+        // parameters of every stage, prefixed with the stage letter
+        const lc = t => t.charAt(0).toLowerCase() + t.slice(1);
+        bfs.forEach(st => {
+          st.off = params.length;
+          const what = st.sdb ? `splits ${st.n} outputs ${st.big} + ${st.small}, ${num2(st.sdb)} dB unequal` : `splits ${st.n} outputs ${st.big} + ${st.small}`;
+          st.desc = what;
+          st.child.params.forEach((p, i) => P(`${st.name}.${p.des}`, p.kind, `Stage ${st.name} (${what}): ${lc(p.role)}`, p.count, st.child.seed[i], p.theta ? { theta: p.theta } : undefined));
+        });
+        // node numbering, depth first: stage input given, then its inner nodes, then its two outputs
+        let next = 2;
+        const place = (st, inNode) => {
+          const c = st.child, map = { 0: 0, 1: inNode };
+          for (let k = 2; k <= c.n; k++) if (!c.ports.includes(k)) map[k] = next++;
+          st.outs = [];
+          [1, 2].forEach(b => { const g = next++; map[c.ports[b]] = g; st.outs.push(g); });
+          st.map = map;
+          st.kids.forEach((k, b) => { if (k) place(k, st.outs[b]); else leaves.push({ st, b, node: st.outs[b] }); });
+        };
+        place(root, 1);
+        // phase of each leaf at f0 and the line that brings it up to the slowest path
+        const phase = (st, b) => { let p = st.delay; for (let s2 = st; s2.parent; s2 = s2.parent) p += s2.parent.delay; return p; };
+        bfs.forEach(st => st.kids.forEach(k => { if (k) k.parent = st; }));
+        leaves.forEach(L => { L.ph = phase(L.st, L.b); });
+        const maxPh = Math.max(...leaves.map(L => L.ph));
+        leaves.forEach((L, i) => { L.extra = maxPh - L.ph; L.idx = i; });
+        const dl = leaves.filter(L => L.extra > 0);
+        let iLD = -1, iCD1 = -1, iCD2 = -1; const iTD = {};
+        if (dl.length) {
+          if (lumped) {
+            const cells = dl.reduce((a, L) => a + L.extra / 90 * m, 0), inner = dl.reduce((a, L) => a + L.extra / 90 * m - 1, 0);
+            iLD = P('PM.L1', 'L', 'Phase-matching line (Z₀ π-cells): series inductor', cells, cellL(z0));
+            iCD1 = P('PM.C1', 'C', 'Phase-matching line: shunt capacitor at each end', 2 * dl.length, cellC(z0));
+            if (inner > 0) iCD2 = P('PM.C2', 'C', 'Phase-matching line: shunt capacitor between its inductors', inner, 2 * cellC(z0));
+          } else [...new Set(dl.map(L => L.extra))].sort((a, b) => a - b).forEach((x, k) => {
+            const outs = dl.filter(L => L.extra === x).map(L => L.idx + 1);
+            iTD[x] = P(`PM.TL${k + 1}`, 'Z', `Phase-matching line, ${x}° of Z₀, before output${outs.length > 1 ? 's' : ''} ${outs.join(', ')}`, outs.length, z0, { theta: x });
+          });
+        }
+        leaves.forEach(L => {
+          if (!L.extra) { L.port = L.node; return; }
+          if (lumped) { const nc = L.extra / 90 * m; L.chain = []; for (let q = 0; q < nc; q++) L.chain.push(next++); L.port = L.chain[nc - 1]; }
+          else L.port = next++;
+        });
+        d.n = next - 1; d.ports = [1].concat(leaves.map(L => L.port));
+        d.N = cfg.sections || 1; d.stages = bfs.map(st => ({ name: st.name, n: st.n, big: st.big, small: st.small, sdb: st.sdb, N: st.child.N, proto: st.child.proto, delay: st.delay }));
+        d.delays = leaves.map(L => L.extra);
+        d.proto = { ways: W, stages: d.stages };
+        d.zlist = [];
+        bfs.forEach(st => { const p = st.child.proto; (st.sdb ? [[p.Z02, 'arm to the bigger side'], [p.Zt2, 'its transformer'], [p.Z03, 'arm to the smaller side'], [p.Zt3, 'its transformer']] : p.Z.map((z, k) => [z, p.Z.length > 1 ? `section ${k + 1}` : 'each arm'])).forEach(([z, w]) => d.zlist.push([z, `stage ${st.name}, ${w}`])); });
+        if (dl.length) d.zlist.push([z0, 'phase-matching lines']);
+        structure = add => {
+          bfs.forEach(st => {
+            const M = x => st.map[x], o = st.off;
+            st.child.structure({ L: (a, b, i) => add.L(M(a), M(b), o + i), C: (a, b, i) => add.C(M(a), M(b), o + i), R: (a, b, i) => add.R(M(a), M(b), o + i), TL: (a, b, i, th) => add.TL(M(a), M(b), o + i, th) });
+          });
+          leaves.forEach(L => {
+            if (!L.extra) return;
+            if (!lumped) { add.TL(L.node, L.port, iTD[L.extra], L.extra); return; }
+            add.C(L.node, 0, iCD1); let prev = L.node;
+            L.chain.forEach((nd, q) => { add.L(prev, nd, iLD); add.C(nd, 0, q === L.chain.length - 1 ? iCD1 : iCD2); prev = nd; });
+          });
+        };
+        // drawing plan: leaves on rows, each stage centred between its two branches
+        leaves.forEach((L, i) => { L.y = 200 + i * SPr; });
+        const yOf = (st, b) => st.kids[b] ? st.kids[b].yin : leaves.find(L => L.st === st && L.b === b).y;
+        const setY = st => { st.kids.forEach(k => k && setY(k)); st.yin = r10((yOf(st, 0) + yOf(st, 1)) / 2); };
+        setY(root);
+        const setX = (st, xs) => {
+          const c = st.child, N = c.N, M = st.map;
+          sch.pos[M[1]] = [xs, st.yin]; sch.jog[M[1]] = true; if (!sch.shunt[M[1]]) sch.shunt[M[1]] = ['U', 'D'];
+          for (let br = 0; br < 2; br++) for (let k = 0; k < N; k++) for (let cc = 0; cc < m; cc++) {
+            const ln = 2 + br * N * m + k * m + cc; sch.pos[M[ln]] = [xs + JOG + (k * m + cc + 1) * Sx, yOf(st, br)]; sch.shunt[M[ln]] = br ? ['D', 'U'] : ['U', 'D'];
+          }
+          const xe = xs + JOG + N * m * Sx;
+          st.kids.forEach(k => k && setX(k, xe));
+          st.xe = xe;
+        };
+        setX(root, x0);
+        sch.portDir[1] = 'L';
+        leaves.forEach(L => {
+          sch.shunt[L.node] = ['U', 'D'];
+          if (L.extra) {
+            const xe = L.st.xe;
+            if (lumped) L.chain.forEach((nd, q) => { sch.pos[nd] = [xe + 80 + (q + 1) * Sx, L.y]; sch.shunt[nd] = ['U', 'D']; });
+            else sch.pos[L.port] = [xe + Sx * L.extra / 90, L.y];
+          }
+          sch.portDir[L.port] = 'R';
+        });
+      }
+      d.portNames = ['Input'].concat(Array.from({ length: W }, (_, j) => 'Output ' + (j + 1)));
+    } else if (circuit === 'wilkinson' && d.unequal) {
       // Pozar: K² = P3/P2; output 1 is port 2. Arms Z02, Z03; resistor R; outputs see Z0·K and Z0/K, so
       // quarter-wave transformers √(Z0·K·Z0) and √(Z0/K·Z0) bring them back to Z0.
       const K2 = Math.pow(10, -split / 10), K = Math.sqrt(K2);
@@ -531,6 +679,7 @@ const RF = (() => {
       d.portNames = ['Sum input (Σ)', 'Output A', 'Output B', 'Difference port (Δ)'];
     }
 
+    d.structure = structure;
     // physical lines for microstrip / stripline: width, length, loss model, from a set of impedances
     d.physical = values => {
       const sub = cfg.sub, out = {};
@@ -548,17 +697,17 @@ const RF = (() => {
     d.build = (values, opts = {}) => {
       const els = [], parts = cfg.parts || {}, jit = opts.jit;
       const add = {
-        L: (a, b, i) => els.push({ t: 'L', a, b, v: values[i] * (jit ? jit('L') : 1), q: opts.real ? parts.qL : 0 }),
-        C: (a, b, i) => els.push({ t: 'C', a, b, v: values[i] * (jit ? jit('C') : 1), q: opts.real ? parts.qC : 0 }),
-        R: (a, b, i) => els.push({ t: 'R', a, b, v: values[i] * (jit ? jit('R') : 1) }),
+        L: (a, b, i) => els.push({ t: 'L', a, b, p: i, v: values[i] * (jit ? jit('L') : 1), q: opts.real ? parts.qL : 0 }),
+        C: (a, b, i) => els.push({ t: 'C', a, b, p: i, v: values[i] * (jit ? jit('C') : 1), q: opts.real ? parts.qC : 0 }),
+        R: (a, b, i) => els.push({ t: 'R', a, b, p: i, v: values[i] * (jit ? jit('R') : 1) }),
         TL: (a, b, i, theta) => {
-          if (!opts.real || !opts.phys) { els.push({ t: 'TL', a, b, z: values[i], th0: rad(theta), f0 }); return; }
+          if (!opts.real || !opts.phys) { els.push({ t: 'TL', a, b, p: i, z: values[i], th0: rad(theta), f0 }); return; }
           const ph0 = opts.phys[i], len = theta / 360 * ph0.lamG;
           if (opts.mc) {
             const sub = Object.assign({}, cfg.sub, { er: opts.mc.er }), W = ph0.W * opts.mc.wScale;
             const an = cfg.tech === 'ms' ? msAnalyze(W, sub.h, sub.t, sub.er) : slAnalyze(W, sub.b, sub.t, sub.er);
-            els.push({ t: 'TL', a, b, z: an.z0, len, m: lineModel(Object.assign({ kind: cfg.tech }, sub), W, an.z0, an.eeff) });
-          } else els.push({ t: 'TL', a, b, z: ph0.Z, len, m: ph0.mdl });
+            els.push({ t: 'TL', a, b, p: i, z: an.z0, len, m: lineModel(Object.assign({ kind: cfg.tech }, sub), W, an.z0, an.eeff) });
+          } else els.push({ t: 'TL', a, b, p: i, z: ph0.Z, len, m: ph0.mdl });
         }
       };
       structure(add);

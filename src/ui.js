@@ -26,13 +26,14 @@
   const radio = name => document.querySelector(`input[name=${name}]:checked`).value;
   const val = id => parseFloat($(id).value);
   const PRESETS = { 'fr4-16': [4.4, 0.02, 1.6, 0.035], 'fr4-08': [4.4, 0.02, 0.8, 0.035], jlc4: [4.4, 0.02, 0.2104, 0.035], ro4350: [3.66, 0.0037, 0.508, 0.035] };
+  const nways = () => radio('circuit') === 'wilkinson' ? +$('ways').value || 2 : 2;
   function readCfg() {
     const mult = { kHz: 1e3, MHz: 1e6, GHz: 1e9 }[$('funit').value];
     return {
       circuit: radio('circuit'), tech: radio('tech'), f1: val('f1') * mult, f2: val('f2') * mult, z0: val('z0'),
-      sections: (val('split') || 0) !== 0 && radio('circuit') !== 'ratrace' ? 1 : +radio('sections'), cells: +radio('cells'), optimise: $('opt').checked,
-      split: val('split') || 0,
-      spec: { rl: val('spec'), imb: 0.5, ph: 5, split: val('split') || 0 },
+      sections: ((nways() > 2 ? 0 : val('split') || 0) !== 0 && radio('circuit') !== 'ratrace') || (nways() > 2 && radio('topo') === 'star') ? 1 : +radio('sections'), cells: +radio('cells'), optimise: $('opt').checked,
+      split: nways() > 2 ? 0 : val('split') || 0, ways: nways(), topo: radio('topo'),
+      spec: { rl: val('spec'), imb: 0.5, ph: 5, split: nways() > 2 ? 0 : val('split') || 0 },
       sub: { er: val('er'), tand: val('tand'), h: val('h'), b: val('b'), t: val('t'), wmin: val('wmin') },
       parts: { lcSeries: $('lcSeries').value, rSeries: $('rSeries').value, qL: val('qL'), qC: val('qC') },
       tol: { L: val('tolL') / 100, C: val('tolC') / 100, R: val('tolR') / 100, er: val('tolEr'), w: val('tolW') / 100 }
@@ -57,7 +58,12 @@
   function syncForm() {
     const circuit = radio('circuit'), tech = radio('tech'), lumped = tech === 'lumped';
     $('row-sections').hidden = circuit === 'ratrace';
-    const sp = parseFloat($('split').value) || 0, uneq = sp !== 0;
+    const W = nways(), star = radio('topo') === 'star';
+    $('row-ways').hidden = circuit !== 'wilkinson'; $('topo-seg').hidden = W < 3; $('row-split').hidden = W > 2;
+    $('ways-hint').innerHTML = W < 3 ? 'For 3 to 8 outputs, pick a number here.'
+      : star ? `<b>Star:</b> Wilkinson’s original. ${W} quarter-wave arms of Z₀·√${W}, and every output tied to one shared centre point by a resistor of Z₀. Simple, but for 3+ outputs the resistors cannot be laid flat on a PCB without a jumper.`
+      : `<b>Tree:</b> 2-way Wilkinsons feeding 2-way Wilkinsons. ${W & (W - 1) ? 'An odd split uses an unequal stage, and short paths get a phase-matching line so all outputs stay in phase. ' : ''}Lies flat on a PCB, which is why real boards use it.`;
+    const sp = W > 2 ? 0 : parseFloat($('split').value) || 0, uneq = sp !== 0;
     {
       const nm = circuit === 'wilkinson' ? ['Output 1', 'Output 2'] : circuit === 'branchline' ? ['Through', 'Coupled'] : ['Output A', 'Output B'];
       const v = isFinite(sp) ? sp : 0, r = Math.pow(10, v / 10), p1 = r / (1 + r), p2 = 1 / (1 + r);
@@ -66,8 +72,12 @@
         + `<span class="sp-box">${row(nm[0], p1)}${row(nm[1], p2)}</span>`
         + (v === 0 ? 'Type a positive number to give ' + nm[0] + ' more power, or a negative number to give ' + nm[1] + ' more.' : `${v > 0 ? nm[0] : nm[1]} gets ${num(Math.abs(v))} dB more. ${v > 0 ? 'A negative value would favour ' + nm[1] : 'A positive value would favour ' + nm[0]} instead.`);
     }
-    document.querySelectorAll('input[name=sections]').forEach(e => { e.disabled = uneq; });
-    $('row-sections').style.opacity = uneq ? .55 : '';
+    const lock = uneq || (W > 2 && star);
+    document.querySelectorAll('input[name=sections]').forEach(e => { e.disabled = lock; });
+    $('row-sections').style.opacity = lock ? .55 : '';
+    $('grp-lumped').hidden = !lumped; $('grp-board').hidden = lumped;
+    if (W > 2 && star) { $('sec-hint').textContent = 'The star uses one section in this version. For a wider band, use the tree with 2 or 3 sections.'; return; }
+    if (W > 2) { $('sec-hint').textContent = 'Sections of each equal 2-way stage. Uneven stages (for odd numbers of outputs) use one section.'; return; }
     if (uneq && circuit !== 'ratrace') { $('sec-hint').textContent = 'An unequal split uses one section in this version.'; return; }
     $('sec-hint').textContent = circuit === 'branchline'
       ? 'Sections along each through line. 1 is the classic 4-arm square (2 branches), 2 adds a third branch, 3 a fourth. More sections cover a wider band but need very thin, high-impedance branches.'
@@ -98,7 +108,7 @@
   /* ---------- shareable links: the whole form in the address (#d-...) ---------- */
   // Fixed order. Radios by name, the rest by id. Only letters, digits and hyphens, so the link
   // survives everywhere (dots become "p": 2.5 -> 2p5).
-  const LINK = ['r:circuit', 'r:tech', 'r:sections', 'r:cells', 'opt', 'f1', 'f2', 'funit', 'z0', 'spec', 'preset', 'er', 'tand', 'h', 'b', 't', 'wmin', 'lcSeries', 'rSeries', 'qL', 'qC', 'tolL', 'tolC', 'tolR', 'tolEr', 'tolW', 'split'];
+  const LINK = ['r:circuit', 'r:tech', 'r:sections', 'r:cells', 'opt', 'f1', 'f2', 'funit', 'z0', 'spec', 'preset', 'er', 'tand', 'h', 'b', 't', 'wmin', 'lcSeries', 'rSeries', 'qL', 'qC', 'tolL', 'tolC', 'tolR', 'tolEr', 'tolW', 'split', 'ways', 'r:topo'];
   const SITE = 'https://mohamed-bucheeri.github.io/rf-coupler-designer/';
   const PRE = { 'fr4-16': 'a', 'fr4-08': 'b', jlc4: 'c', ro4350: 'd', custom: 'e' };
   const enc = v => String(v).trim().replace(/^-/, 'm').replace(/\./g, 'p').replace(/[^A-Za-z0-9]/g, '');
@@ -208,12 +218,14 @@
     const net = board ? d.build(st.use, { real: true, phys: st.phys }) : d.build(st.use);
     const q = v => parseFloat(v.toPrecision(6)), r10 = v => Math.round(v / 10) * 10;
     const unit = (v, k) => k === 'L' ? (v < 1e-6 ? q(v * 1e9) + ' nH' : q(v * 1e6) + ' uH') : k === 'C' ? (v < 1e-9 ? q(v * 1e12) + ' pF' : q(v * 1e9) + ' nF') : q(v) + ' Ohm';
-    const portNames = d.circuit === 'wilkinson' ? ['IN', 'OUT1', 'OUT2'] : d.circuit === 'branchline' ? ['IN', 'THROUGH', 'COUPLED', 'ISOLATED'] : ['SUM', 'OUT_A', 'OUT_B', 'DIFF'];
+    const portNames = d.ways > 2 ? ['IN'].concat(Array.from({ length: d.ways }, (_, j) => 'OUT' + (j + 1))) : d.circuit === 'wilkinson' ? ['IN', 'OUT1', 'OUT2'] : d.circuit === 'branchline' ? ['IN', 'THROUGH', 'COUPLED', 'ISOLATED'] : ['SUM', 'OUT_A', 'OUT_B', 'DIFF'];
     const series = net.els.filter(e => e.a && e.b), shunts = net.els.filter(e => !e.a || !e.b);
     const pos = {}, portDir = {}, shuntPref = {}, m = d.m || 1;
     let loopEl = null, loopY = 0;
     // 1. where the main nodes go
-    if (d.circuit === 'wilkinson') {
+    if (d.sch) {
+      Object.assign(pos, d.sch.pos);
+    } else if (d.circuit === 'wilkinson') {
       const N = d.N, S = d.lumped ? 160 : 220, x0 = 200, yt = 280, ym = 400, yb = 520;
       pos[1] = [x0, ym]; portDir[1] = 'L'; shuntPref[1] = ['R', 'D'];
       for (let br = 0; br < 2; br++) for (let k = 0; k < N; k++) for (let c = 0; c < m; c++) {
@@ -243,7 +255,8 @@
     const DIR = { L: [-1, 0], R: [1, 0], U: [0, -1], D: [0, 1] };
     const mark = (n, dir) => { (used[n] = used[n] || new Set()).add(dir); };
     const dirTo = (A, B) => A[0] === B[0] ? (B[1] < A[1] ? 'U' : 'D') : (B[0] < A[0] ? 'L' : 'R');
-    const wire = (A, B, label) => { if (A[0] === B[0] && A[1] === B[1]) return; wires.push(`  <${A[0]} ${A[1]} ${B[0]} ${B[1]} "${label || ''}" ${label ? `${Math.min(A[0], B[0]) + 4} ${Math.min(A[1], B[1]) - 24} 0` : '0 0 0'} "">`); };
+    const wl = [];
+    const wire = (A, B, label, net) => { if (A[0] === B[0] && A[1] === B[1]) return; wl.push({ a: A, b: B, label, net }); };
     const gnd = (P, rot) => comps.push(`  <GND * 1 ${P[0]} ${P[1]} 0 0 0 ${rot}>`);
     const part = (e, C, vertical) => {
       const rot = vertical ? 1 : 0, x = C[0], y = C[1], tx = vertical ? 20 : -26, ty = vertical ? -26 : 15;
@@ -257,14 +270,24 @@
       return vertical ? [[x, y - 30], [x, y + 30]] : [[x - 30, y], [x + 30, y]];
     };
     // a two-terminal part between two aligned points: part in the middle, wires to each end
-    const between = (e, A, B) => {
+    const between = (e, A, B, na, nb) => {
       const vert = A[0] === B[0], mid = [r10((A[0] + B[0]) / 2), r10((A[1] + B[1]) / 2)], [p, r] = part(e, mid, vert);
       const forward = vert ? B[1] > A[1] : B[0] > A[0];
       const [pa, pb] = forward ? [p, r] : [r, p];
-      wire(A, pa); wire(pb, B);
+      wire(A, pa, '', na); wire(pb, B, '', nb);
     };
+    if (d.sch) {
+      // N-way: everything comes from the shared drawing plan
+      const pl = planSch(net);
+      pl.wires.forEach(w => wire(w.a, w.b, '', w.net));
+      pl.parts.forEach(o => between(o.e, o.A, o.B, o.na, o.nb));
+      pl.ports.forEach(o => { const P = o.P, v = DIR[o.dir], Q = [P[0] + v[0] * 80, P[1] + v[1] * 80]; wire(P, Q, portNames[o.i], o.node);
+        comps.push(`  <Pac P${o.i + 1} 1 ${Q[0]} ${Q[1] + 30} 18 -26 0 1 "${o.i + 1}" 1 "${q(cfg.z0)} Ohm" 1 "0 dBm" 0 "1 MHz" 0 "26.85" 0 "true" 0 "false" 0>`); gnd([Q[0], Q[1] + 60], 0); });
+      pl.shunts.forEach(o => { const P = o.P, v = DIR[o.dir], C = [P[0] + v[0] * 60, P[1] + v[1] * 60], [p, r] = part(o.e, C, v[0] === 0);
+        const near = (v[0] + v[1]) > 0 ? p : r, far = near === p ? r : p; wire(P, near, '', o.node); gnd(far, o.dir === 'U' ? 2 : 0); });
+    }
     // 4. series parts
-    series.forEach(e => {
+    if (!d.sch) series.forEach(e => {
       const A = pos[e.a], B = pos[e.b];
       if (e === loopEl) {
         const a1 = [A[0], loopY], b1 = [B[0], loopY];
@@ -275,20 +298,21 @@
       wire(A, corner); between(e, corner, B); mark(e.a, dirTo(A, corner)); mark(e.b, dirTo(B, corner));
     });
     // 5. ports: Pac below the end of a stub, ground under it
-    net.ports.forEach((n, i) => {
+    if (!d.sch) net.ports.forEach((n, i) => {
       const P = pos[n], dir = portDir[n], v = DIR[dir], Q = [P[0] + v[0] * 80, P[1] + v[1] * 80];
       wire(P, Q, portNames[i]); mark(n, dir);
       comps.push(`  <Pac P${i + 1} 1 ${Q[0]} ${Q[1] + 30} 18 -26 0 1 "${i + 1}" 1 "${q(cfg.z0)} Ohm" 1 "0 dBm" 0 "1 MHz" 0 "26.85" 0 "true" 0 "false" 0>`);
       gnd([Q[0], Q[1] + 60], 0);
     });
     // 6. parts to ground: in a free direction from their node
-    shunts.forEach(e => {
+    if (!d.sch) shunts.forEach(e => {
       const n = e.a || e.b, P = pos[n], tried = (shuntPref[n] || []).concat(['U', 'D', 'L', 'R']);
       const dir = tried.find(t => !(used[n] && used[n].has(t))) || 'D'; mark(n, dir);
       const v = DIR[dir], C = [P[0] + v[0] * 60, P[1] + v[1] * 60], [p, r] = part(e, C, v[0] === 0);
       const near = (v[0] + v[1]) > 0 ? p : r, far = near === p ? r : p;
       wire(P, near); gnd(far, dir === 'U' ? 2 : 0);
     });
+    splitWires(wl).forEach(w => wires.push(`  <${w.a[0]} ${w.a[1]} ${w.b[0]} ${w.b[1]} "${w.label || ''}" ${w.label ? `${Math.min(w.a[0], w.b[0]) + 4} ${Math.min(w.a[1], w.b[1]) - 24} 0` : '0 0 0'} "">`));
     // 7. simulation, equations and plots below the circuit
     const ys = Object.values(pos).map(p => p[1]), xs = Object.values(pos).map(p => p[0]);
     const yb = r10(Math.max(...ys, loopY) + 220), xr = Math.max(...xs) + 200;
@@ -297,12 +321,12 @@
     if (board && cfg.tech === 'ms') comps.push(`  <SUBST Subst1 1 420 ${yb + 40} -30 24 0 0 "${cfg.sub.er}" 1 "${cfg.sub.h} mm" 1 "${q(cfg.sub.t * 1000)} um" 1 "${cfg.sub.tand}" 1 "0.0172e-6" 1 "0.15e-6" 1>`);
     const np = net.ports.length, eqs = [];
     for (let i = 1; i <= np; i++) eqs.push(`S${i}1_dB=dB(S[${i},1])`);
-    if (np === 3) eqs.push('S22_dB=dB(S[2,2])', 'S32_dB=dB(S[3,2])');
+    if (np === 3 || d.ways > 2) eqs.push('S22_dB=dB(S[2,2])', 'S32_dB=dB(S[3,2])');
     else eqs.push('Imbalance_dB=dB(S[2,1])-dB(S[3,1])');
     eqs.push('PhaseDiff=phase(S[2,1] / S[3,1])');
     comps.push(`  <Eqn Eqn1 1 640 ${yb} -29 17 0 0 ${eqs.map(x => `"${x}" 1`).join(' ')} "yes" 0>`);
-    const plot = np === 3 ? ['S11_dB', 'S21_dB', 'S31_dB', 'S32_dB', 'S22_dB'] : ['S11_dB', 'S21_dB', 'S31_dB', 'S41_dB'];
-    const colours = ['#0000ff', '#ff0000', '#008000', '#ff8000', '#800080'];
+    const plot = d.ways > 2 ? Array.from({ length: np }, (_, i) => `S${i + 1}1_dB`).concat(['S32_dB', 'S22_dB']) : np === 3 ? ['S11_dB', 'S21_dB', 'S31_dB', 'S32_dB', 'S22_dB'] : ['S11_dB', 'S21_dB', 'S31_dB', 'S41_dB'];
+    const colours = ['#0000ff', '#ff0000', '#008000', '#ff8000', '#800080', '#008080', '#808000', '#c00060', '#404040', '#00a0ff', '#a05000'];
     const yd = yb + 260 + 320;   // diagrams are placed by their bottom-left corner
     const diag = `  <Rect 200 ${yd} 560 320 3 #c0c0c0 1 00 1 0 1 1 1 -40 10 0 1 -1 0.5 1 315 0 225 1 0 0 "" "" "">\n${plot.map((v, i) => `\t<"${v}" ${colours[i]} 0 3 0 0 0 0>`).join('\n')}\n  <legend vis="1" x="0" y="0"/>\n  </Rect>\n  <Tab 860 ${yd} 520 320 3 #c0c0c0 1 00 1 1 1 1 1 0 1 1 1 0 1 301 315 0 225 1 0 0 "" "" "">\n${plot.concat(['PhaseDiff']).map(v => `\t<"${v}" #0000ff 0 3 1 0 0 0>`).join('\n')}\n  <legend vis="0" x="0" y="0"/>\n  </Tab>`;
     const name = (title().replace(/[^A-Za-z0-9]+/g, '_') + '_' + (board ? 'board' : 'ideal')).replace(/^_|_$/g, '');
@@ -358,7 +382,7 @@ ${diag}
   }
   function sweepOf(net, freqs) {
     const { d, spec } = st, o = { s11: [], s22: [], iso: [], thru: [], coup: [], viol: [], imb: [], phErr: [] };
-    freqs.forEach(f => { const F = RF.figures(d.circuit, RF.simulate(net, f)); for (const k in F) o[k].push(F[k]); o.viol.push(RF.violation(d.circuit, F, spec)); });
+    freqs.forEach(f => { const F = RF.figures(d.circuit, RF.simulate(net, f)); for (const k in F) if (o[k]) o[k].push(F[k]); o.viol.push(RF.violation(d.circuit, F, spec)); });
     return o;
   }
   function finish() {
@@ -536,12 +560,13 @@ ${diag}
         ext(x1, y1); ext(x2, y2);
       },
       // element from a node to ground. dir: [dx,dy]
-      shunt(x, y, dir, type, label) {
+      shunt(x, y, dir, type, label, left) {
         const L = 42, x2 = x + dir[0] * L, y2 = y + dir[1] * L;
         s.comp(x, y, x2, y2, type, null);
         const ang = Math.atan2(dir[1], dir[0]) * 180 / Math.PI;
         p.push(`<g transform="translate(${x2},${y2}) rotate(${ang})"><path class="w" d="M0 -9V9M4.5 -5.5V5.5M9 -2V2"/></g>`);
-        if (dir[0] === 0) s.text(x + 13, y + dir[1] * 21 + 4, label, 'start'); else s.text(x + dir[0] * 21, y - 15, label);
+        if (left === 'low') s.text(x + 13, y + dir[1] * 62 + 4, label, 'start');
+        else if (dir[0] === 0) s.text(x + (left ? -13 : 13), y + dir[1] * 21 + 4, label, left ? 'end' : 'start'); else s.text(x + dir[0] * 21, y - 15, label);
         ext(x2 + 14, y2 + 14);
       },
       port(x, y, dir, label) {
@@ -556,7 +581,82 @@ ${diag}
     };
     return s;
   }
+
+  /* ---------- drawing plan for designs that bring their own node positions (N-way) ----------
+     Used by both the page schematic and the Qucs-S export, so the two always match.
+     Rules: aligned nodes get the part straight between them; otherwise the part runs along the row of the
+     far node, reached by a wire up or down. A "jog" node first steps right, so its own parts to ground
+     keep the up and down directions. A "rowFirst" node is reached along the near node's row. */
+  function planSch(net) {
+    const H = st.d.sch, pos = H.pos, used = {}, stack = {}, J = H.jogLen;
+    const out = { wires: [], parts: [], shunts: [], ports: [] };
+    const mark = (n, dir) => { (used[n] = used[n] || new Set()).add(dir); };
+    const dirTo = (A, B) => A[0] === B[0] ? (B[1] < A[1] ? 'U' : 'D') : (B[0] < A[0] ? 'L' : 'R');
+    const W = (A, B, n) => { if (A[0] !== B[0] || A[1] !== B[1]) out.wires.push({ a: A, b: B, net: n }); };
+    net.els.filter(e => e.a && e.b).forEach(e => {
+      let a = e.a, b = e.b, A = pos[a], B = pos[b];
+      if (A[0] === B[0] || A[1] === B[1]) { out.parts.push({ e, A, B, na: a, nb: b }); mark(a, dirTo(A, B)); mark(b, dirTo(B, A)); return; }
+      if (H.rowFirst[a]) { [a, b] = [b, a]; [A, B] = [B, A]; }
+      if (H.rowFirst[b]) { const C = [B[0], A[1]]; out.parts.push({ e, A, B: C, na: a, nb: b }); W(C, B, b); mark(a, dirTo(A, C)); mark(b, dirTo(B, C)); return; }
+      if ((H.jog[b] && !H.jog[a]) || (H.jog[a] && H.jog[b] && B[0] < A[0])) { [a, b] = [b, a]; [A, B] = [B, A]; }
+      if (H.jog[a]) { const j1 = [A[0] + J, A[1]], C = [j1[0], B[1]]; W(A, j1, a); W(j1, C, a); out.parts.push({ e, A: C, B, na: a, nb: b }); mark(a, 'R'); mark(b, dirTo(B, C)); return; }
+      const C = [A[0], B[1]]; W(A, C, a); out.parts.push({ e, A: C, B, na: a, nb: b }); mark(a, dirTo(A, C)); mark(b, dirTo(B, C));
+    });
+    net.ports.forEach((n, i) => { const dir = H.portDir[n] || 'R'; mark(n, dir); out.ports.push({ i, node: n, P: pos[n], dir }); });
+    net.els.filter(e => !e.a || !e.b).forEach(e => {
+      const n = e.a || e.b, prefs = (H.shunt[n] || []).concat(['U', 'D', 'L', 'R']);
+      let dir = prefs.find(t => !(used[n] && used[n].has(t))), off = 0;
+      if (!dir) { dir = (H.shunt[n] || ['U'])[0]; const k = n + dir; stack[k] = (stack[k] || 0) + 1; off = stack[k]; }
+      mark(n, dir);
+      // a second part on the same side goes 40 to the right, onto the wire that leaves the node there
+      const P = pos[n], side = dir === 'U' || dir === 'D' ? [40 * off, 0] : [0, 40 * off], Q = [P[0] + side[0], P[1] + side[1]];
+      if (off) W(P, Q, n);
+      out.shunts.push({ e, node: n, P: Q, dir, off });
+    });
+    return out;
+  }
+  // split wires of one net wherever another wire of that net ends on them, then drop duplicates
+  function splitWires(ws) {
+    const ends = {}; ws.forEach(w => { if (w.net == null) return; (ends[w.net] = ends[w.net] || []).push(w.a, w.b); });
+    const outw = [], seen = new Set();
+    ws.forEach(w => {
+      if (w.net == null) { outw.push(w); return; }
+      const h = w.a[1] === w.b[1], lo = h ? Math.min(w.a[0], w.b[0]) : Math.min(w.a[1], w.b[1]), hi = h ? Math.max(w.a[0], w.b[0]) : Math.max(w.a[1], w.b[1]), fix = h ? w.a[1] : w.a[0];
+      const cuts = [lo, hi].concat((ends[w.net] || []).filter(p => h ? (p[1] === fix && p[0] > lo && p[0] < hi) : (p[0] === fix && p[1] > lo && p[1] < hi)).map(p => h ? p[0] : p[1]));
+      [...new Set(cuts)].sort((x, y) => x - y).forEach((c, i, arr) => {
+        if (i === 0) return; const p = h ? [arr[i - 1], fix] : [fix, arr[i - 1]], q = h ? [c, fix] : [fix, c], k = p.join(',') + ':' + q.join(',');
+        if (!seen.has(k)) { seen.add(k); outw.push(Object.assign({}, w, { a: p, b: q })); }
+      });
+    });
+    return outw;
+  }
+  function nwaySvg() {
+    const { d } = st, net = d.build(st.use), pl = planSch(net), s = Sch(), k = 0.5;
+    const all = Object.values(d.sch.pos), x0 = Math.min(...all.map(p => p[0])), y0 = Math.min(...all.map(p => p[1]));
+    const T = p => [Math.round((p[0] - x0) * k + 110), Math.round((p[1] - y0) * k + 70)];
+    const typ = { R: 'res', L: 'ind', C: 'cap', TL: 'tl' }, lab = e => d.params[e.p] ? d.params[e.p].des : '';
+    const deg = {}; const hit = n => { deg[n] = (deg[n] || 0) + 1; };
+    pl.wires.forEach(w => s.wire(T(w.a), T(w.b)));
+    // labels go on the side away from the parts to ground
+    // a label to the right of a part to ground at the left end of a series part would run into the series part's label
+    const stacked = {}, rU = {}, rD = {}, P0 = d.sch.pos;
+    pl.shunts.forEach(q => { if (q.off) stacked[q.node] = 1; });
+    pl.shunts.forEach(q => { const lft = !q.off && stacked[q.node]; if (q.dir === 'U' && !lft) rU[q.node] = 1; });
+    pl.shunts.forEach(q => { if (q.dir === 'D') { q.low = !!rU[q.node]; if (!q.low) rD[q.node] = 1; } });
+    pl.parts.forEach(q => {
+      const A = T(q.A), B = T(q.B);
+      let side = -1;
+      if (A[1] === B[1]) { const lx = Math.min(q.A[0], q.B[0]), ln = [q.na, q.nb].find(n => P0[n] && P0[n][0] === lx && (P0[n][1] === q.A[1])); side = ln && rU[ln] ? (rD[ln] ? 1 : -1) : 1; }
+      s.comp(A[0], A[1], B[0], B[1], typ[q.e.t], lab(q.e), side); hit(q.na); hit(q.nb);
+    });
+    const DV = { U: [0, -1], D: [0, 1], L: [-1, 0], R: [1, 0] };
+    pl.shunts.forEach(q => { const P = T(q.P); s.shunt(P[0], P[1], DV[q.dir], typ[q.e.t], lab(q.e), q.low ? 'low' : (!q.off && stacked[q.node]) ? 'left' : ''); hit(q.node); });
+    pl.ports.forEach(q => { const P = T(q.P); s.port(P[0], P[1], DV[q.dir], d.portNames[q.i]); hit(q.node); });
+    Object.keys(d.sch.pos).forEach(n => { if ((deg[n] || 0) >= 3) { const P = T(d.sch.pos[n]); s.dot(P[0], P[1]); } });
+    return s.svg();
+  }
   function schematic() {
+    if (st.d.sch) return nwaySvg();
     const { d, cfg } = st, s = Sch(), m = d.m, lum = d.lumped, UP = [0, -1], DN = [0, 1], LT = [-1, 0], RT = [1, 0];
     if (d.circuit === 'wilkinson') {
       const N = d.N, cw = lum ? (m === 1 ? 118 : 96) : 150, xs = 172, yt = 72, yb = 222, ym = 147;
@@ -691,7 +791,7 @@ ${diag}
     else {
       const p = d.params[i], role = p.role.toLowerCase();
       if (p.kind === 'R') t = circ === 'wilkinson'
-        ? `When the two outputs carry the same signal, both ends of ${p.des} sit at the same voltage, so no current flows in it. That is why the input match and the loss barely move. It only works when something comes back from one output: it soaks that up so it does not reach the other output. So a wrong value shows up in <b>isolation</b> and <b>output match</b> first.`
+        ? `When the outputs carry the same signal, both ends of ${p.des} sit at the same voltage, so no current flows in it. That is why the input match and the loss barely move. It only works when something comes back from one output: it soaks that up so it does not reach the other output. So a wrong value shows up in <b>isolation</b> and <b>output match</b> first.`
         : `This resistor terminates a port. A wrong value reflects part of the power back into the coupler.`;
       else if (p.kind === 'L') t = /shunt/.test(role)
         ? `This inductor cancels the leftover capacitance seen at the outputs of the unequal design. Off value, and the outputs stop being matched, so the output match and the split move first.`
@@ -739,7 +839,7 @@ ${diag}
     const { d, cfg, spec } = st, wilk = d.circuit === 'wilkinson', fsB = RF.linspace(cfg.f1, cfg.f2, 41);
     const W = whatNet(), sw = sweepOf(W.net, st.freqs), base = st.sum.use, now = RF.bandSummary(d.circuit, W.net, fsB, spec);
     const keys = wilk ? ['s11', 's22', 'iso'] : ['s11', 'iso'], names = wilk ? ['Input match', 'Output match', 'Isolation'] : ['Input match', 'Isolation'];
-    const sk = wilk && !d.unequal ? ['thru'] : ['thru', 'coup'], sn = wilk ? (d.unequal ? ['Output 1', 'Output 2'] : ['Each output']) : d.circuit === 'branchline' ? ['Through', 'Coupled'] : ['Output A', 'Output B'];
+    const sk = wilk && !d.unequal && !NW() ? ['thru'] : ['thru', 'coup'], sn = NW() ? ['Strongest output', 'Weakest output'] : wilk ? (d.unequal ? ['Output 1', 'Output 2'] : ['Each output']) : d.circuit === 'branchline' ? ['Through', 'Coupled'] : ['Output A', 'Output B'];
     $('wi-leg').innerHTML = names.map((n, i) => `<span><i class="c${i + 1}"></i>${n}</span>`).join('') + '<span><i class="g"></i>dashed: your design</span>';
     const ser = (ks, ns, a, b) => ks.map((k, i) => ({ cls: 'c' + (i + 1), name: ns[i] + ', design', data: a[k], ghost: 1 })).concat(ks.map((k, i) => ({ cls: 'c' + (i + 1), name: ns[i], data: b[k] })));
     let lo = -3.5, hi = -2.5; sk.forEach(k => [st.sw.use[k], sw[k]].forEach(a => a.forEach((v, j) => { if (isFinite(v) && st.freqs[j] >= cfg.f1 && st.freqs[j] <= cfg.f2) { lo = Math.min(lo, v); hi = Math.max(hi, v); } })));
@@ -749,7 +849,7 @@ ${diag}
     const fB = bestMatchF(st.sw.use), fN = bestMatchF(sw);
     const cell = (a, b, lowerBetter, f) => { const dd = b - a, cls = Math.abs(dd) < 0.05 ? '' : (dd < 0) === lowerBetter ? 'ok-t' : 'bad-t'; return `<td class="n">${f(a)}</td><td class="n ${cls}">${f(b)}</td>`; };
     const db = v => dBs(v) + ' dB', rows = [['Input match', base.s11, now.s11, 1, db], wilk ? ['Output match', base.s22, now.s22, 1, db] : null, ['Isolation', base.iso, now.iso, 1, db], ['Highest loss to an output', base.ilMax, now.ilMax, 1, v => v.toFixed(2) + ' dB'],
-      (!wilk || d.unequal) ? [d.unequal ? 'Split error' : 'Imbalance', base.imb, now.imb, 1, v => v.toFixed(2) + ' dB'] : null, !wilk ? ['Phase error', base.phErr, now.phErr, 1, v => v.toFixed(1) + '°'] : null].filter(Boolean);
+      (!wilk || d.unequal || NW()) ? [d.unequal ? 'Split error' : NW() ? 'Spread between outputs' : 'Imbalance', base.imb, now.imb, 1, v => v.toFixed(2) + ' dB'] : null, (!wilk || NW()) ? [NW() ? 'Phase spread' : 'Phase error', base.phErr, now.phErr, 1, v => v.toFixed(1) + '°'] : null].filter(Boolean);
     $('wi-tab').innerHTML = `<div class="scroll"><table><thead><tr><th></th><th class="n">Your design</th><th class="n">Changed</th></tr></thead><tbody>${rows.map(r => `<tr><td>${r[0]}</td>${cell(r[1], r[2], r[3], r[4])}</tr>`).join('')}
       <tr><td>Best match at</td><td class="n">${fB ? fmtF(fB, 4) : 'no clear dip'}</td><td class="n">${fN ? fmtF(fN, 4) : 'no clear dip'}</td></tr>
       <tr><td>Meets your ${spec.rl} dB target</td><td class="n">${base.pass ? 'yes' : 'no'}</td><td class="n ${now.pass === base.pass ? '' : now.pass ? 'ok-t' : 'bad-t'}">${now.pass ? 'yes' : 'no'}</td></tr></tbody></table></div>`;
@@ -790,8 +890,11 @@ ${diag}
   function outNames() { const c = st.d.circuit; return c === 'wilkinson' ? ['output 1', 'output 2'] : c === 'branchline' ? ['through', 'coupled'] : ['output A', 'output B']; }
   function theOut(i) { const n = outNames()[i]; return st.d.circuit === 'wilkinson' ? n : 'the ' + n; }
   function idealLoss() { const r = Math.pow(10, -(st.d.split || 0) / 10); return [10 * Math.log10(1 + r), 10 * Math.log10(1 + 1 / r)]; }
+  const NW = () => st.d.ways > 2;
+  const idealDb = () => NW() ? 10 * Math.log10(st.d.ways) : 3.0103;
   function title() {
     const { d } = st;
+    if (NW()) return `${d.ways}-way Wilkinson power divider, ${d.topo === 'star' ? 'star' : 'tree' + (d.N > 1 ? ` of ${d.N}-section stages` : ' of 2-way stages')}`;
     const tail = d.unequal ? `, ${num(Math.abs(d.split))} dB unequal split` : '';
     if (d.unequal) return (d.circuit === 'wilkinson' ? 'Wilkinson power divider' : d.circuit === 'branchline' ? 'Branch-line 90° hybrid' : 'Rat-race 180° hybrid') + tail;
     return d.circuit === 'wilkinson' ? (d.N > 1 ? d.N + '-section ' : '') + 'Wilkinson power divider' : d.circuit === 'branchline' ? (d.N > 1 ? d.N + '-section branch-line 90° hybrid' : 'Branch-line 90° hybrid') : 'Rat-race 180° hybrid';
@@ -801,7 +904,8 @@ ${diag}
     const f0 = d.f0, ratio = cfg.f2 / cfg.f1, bw = 100 * (cfg.f2 - cfg.f1) / f0;
     if (!sum.use.pass && !st.busy) {
       const fixes = [];
-      if (d.circuit !== 'ratrace' && d.N < 3 && !d.unequal) fixes.push(`add a section (try ${d.N + 1})`);
+      if (d.circuit !== 'ratrace' && d.N < 3 && !d.unequal && !(NW() && d.topo === 'star')) fixes.push(`add a section (try ${d.N + 1})`);
+      if (NW() && d.topo === 'star') fixes.push('switch to the tree with 2 sections');
       if (d.unequal) fixes.push('use a smaller split');
       if (d.lumped && d.m === 1) fixes.push('use 2 L-C cells per quarter-wave');
       if (d.lumped && !cfg.optimise) fixes.push('turn the optimiser on');
@@ -814,6 +918,10 @@ ${diag}
       const w = 100 * (st.pass[1] - st.pass[0]) / f0;
       add(sum.use.pass ? 'tip' : 'warn', `<b>Usable range: ${fmtF(st.pass[0])} to ${fmtF(st.pass[1])} (about ${num(w, 2)}% wide).</b> ${d.circuit === 'ratrace' ? 'A single rat-race ring only works well close to its centre frequency.' : d.N === 1 ? 'A single-section branch-line only works well close to its centre frequency. Adding sections widens it.' : `A ${d.N}-section branch-line covers more than the classic one.`} You asked for ${num(bw, 2)}%.`);
     }
+    if (NW() && d.topo === 'star') add(d.lumped ? 'tip' : 'warn', d.lumped
+      ? `<b>The ${d.ways} resistors meet at one point.</b> With L-C parts that is easy: give the centre point its own pad and solder one end of every resistor to it.`
+      : `<b>A ${d.ways}-way star cannot be laid flat.</b> All ${d.ways} resistors must meet at one centre point that sits between the arms, so on a PCB at least one track has to cross another (a jumper, a via to the back or an air bridge). That extra length hurts isolation at high frequency. Most real boards use the tree arrangement instead.`);
+    if (NW() && d.topo === 'tree' && d.delays.some(x => x > 0)) add('tip', `<b>Phase-matching lines.</b> In this tree some outputs pass through fewer stages, so they would arrive earlier (${d.delays.map((x, i) => x ? `output ${i + 1} by ${x}°` : null).filter(Boolean).join(', ')}). A Z₀ line of that length is added before those outputs so all ${d.ways} arrive in phase. Leave them out if phase does not matter to you.`);
     if (d.lumped) {
       const vals = st.use;
       if (cfg.f2 > 0.88 * d.cutoff) add(st.opt ? 'tip' : 'warn', `<b>Why the textbook values fail here:</b> series inductors with shunt capacitors form a low-pass filter. With ${d.m} cell${d.m > 1 ? 's' : ''} per quarter-wave it cuts off at ${fmtF(d.cutoff)}, and your band reaches ${fmtF(cfg.f2)}. ${st.opt ? 'The optimiser moved the cutoff up by shrinking the capacitors and re-tuned the rest.' : 'Turn the optimiser on, or use 2 cells per quarter-wave.'}`);
@@ -845,7 +953,22 @@ ${diag}
     S('Centre frequency', tag('Formula'), `<p>Everything is designed at the middle of your band.</p><div class="eq">f₀ = (f₁ + f₂) / 2 = ${fmtF(f0, 4)} &nbsp;&nbsp; ω₀ = 2π·f₀ = ${sci(w0)} rad/s</div>`);
     const dSplit = d.split || 0, pr = Math.pow(10, dSplit / 10);
     if (d.unequal) S('Turn the split into a power ratio', tag('Formula'), `<p>A split of ${num(dSplit)} dB means ${theOut(0)} gets 10^(${num(dSplit)}/10) = ${num(pr, 4)} times the power of ${theOut(1)}.</p><div class="eq">${outNames()[0]}: ${num(100 * pr / (1 + pr), 3)}% of the power (${idealLoss()[0].toFixed(2)} dB) &nbsp;&nbsp; ${outNames()[1]}: ${num(100 / (1 + pr), 3)}% (${idealLoss()[1].toFixed(2)} dB)</div>`);
-    if (d.circuit === 'wilkinson' && d.unequal) {
+    if (NW() && d.topo === 'star') {
+      const W = d.ways, P = d.proto;
+      S('Arm impedance', tag('Formula') + ' ' + tag('Wilkinson 1960', 1), `<p>At the input the ${W} arms are in parallel, so each arm must look like ${W} × ${num(z0)} = ${num(W * z0)} Ω there. A quarter-wave line turns its ${num(z0)} Ω output load into Z² / ${num(z0)}, so Z² / Z₀ = ${W}·Z₀.</p><div class="eq">Z(arm) = √${W} · Z₀ = ${num(P.Z, 4)} Ω</div>`);
+      S('Isolation resistors', tag('Formula'), `<p>Each output is tied to one shared centre point by a resistor. When every output carries the same signal, the centre point sits at that same voltage and no current flows. When a signal comes back into one output, the resistors share it out so it does not reach the others. That works when each resistor equals Z₀.</p><div class="eq">R = Z₀ = ${num(z0)} Ω, one per output (${W} in total)</div>`);
+      S('Ideal loss', tag('Formula'), `<p>The power splits ${W} ways.</p><div class="eq">loss to each output = 10 · log₁₀(${W}) = ${idealDb().toFixed(2)} dB</div>`);
+    } else if (NW()) {
+      const W = d.ways;
+      S('Split into a tree of 2-way stages', tag('Structure'), `<p>Each stage splits its outputs as evenly as it can, ${d.stages.map(x => `stage ${x.name}: ${x.n} → ${x.big} + ${x.small}`).join('; ')}. ${W & (W - 1) ? 'An uneven stage must send more power to the bigger side, in proportion to how many outputs that side feeds.' : 'Every stage is an equal 2-way split.'}</p>`);
+      d.stages.forEach(x => {
+        const p = x.proto;
+        if (x.sdb) S(`Stage ${x.name}: unequal ${x.big} : ${x.small} split`, tag('Formula') + ' ' + tag('Pozar', 1), `<p>The bigger side must get ${x.big}/${x.small} of the power of the smaller side, which is 10·log₁₀(${x.big}/${x.small}) = ${num(x.sdb, 4)} dB. This uses the unequal-split design: K² = ${num(p.K * p.K, 4)}.</p><div class="eq">Z(arm, bigger side) = ${num(p.Z02, 4)} Ω &nbsp;&nbsp; Z(arm, smaller side) = ${num(p.Z03, 4)} Ω &nbsp;&nbsp; R = ${num(p.R, 4)} Ω</div><div class="eq">output transformers: ${num(p.Zt2, 4)} Ω and ${num(p.Zt3, 4)} Ω</div>`);
+        else S(`Stage ${x.name}: equal split`, tag(x.N > 1 ? 'Band search' : 'Formula'), `<p>An ordinary ${x.N > 1 ? x.N + '-section ' : ''}2-way Wilkinson.</p><div class="eq">${p.Z.map((z, k) => `Z${x.N > 1 ? k + 1 : ''} = ${num(z, 4)} Ω`).join(' &nbsp;&nbsp; ')} &nbsp;&nbsp; ${p.R.map((r, k) => `R${x.N > 1 ? k + 1 : ''} = ${num(r, 4)} Ω`).join(' &nbsp;&nbsp; ')}</div>`);
+      });
+      if (d.delays.some(v => v > 0)) S('Phase-matching lines', tag('Formula'), `<p>Each quarter-wave adds 90° of delay at f₀. Count the quarter-waves from the input to each output, then add a Z₀ line to the shorter paths so every output is delayed by the same amount.</p><div class="eq">${d.delays.map((x, i) => `output ${i + 1}: +${x}°`).join(' &nbsp;&nbsp; ')}</div>`);
+      S('Ideal loss', tag('Formula'), `<div class="eq">loss to each output = 10 · log₁₀(${W}) = ${idealDb().toFixed(2)} dB</div>`);
+    } else if (d.circuit === 'wilkinson' && d.unequal) {
       const P = d.proto;
       S('Arm impedances and resistor', tag('Formula') + ' ' + tag('Pozar', 1), `<p>With K² = P(output 2) / P(output 1) = ${num(P.K * P.K, 4)}, the arm to the stronger output gets the lower impedance, so more current flows that way. The resistor is chosen so the outputs stay isolated.</p><div class="eq">Z(arm to output 2) = Z₀·√((1+K²)/K³) = ${num(P.Z03, 4)} Ω &nbsp;&nbsp; Z(arm to output 1) = K²·Z(arm 2) = ${num(P.Z02, 4)} Ω</div><div class="eq">R = Z₀·(K + 1/K) = ${num(P.R, 4)} Ω</div>`);
       S('Output transformers', tag('Formula'), `<p>The arms leave output 1 at Z₀·K = ${num(z0 * P.K, 4)} Ω and output 2 at Z₀/K = ${num(z0 / P.K, 4)} Ω. A quarter-wave transformer on each brings them back to Z₀, using the geometric mean.</p><div class="eq">Z(transformer 1) = √(Z₀·K·Z₀) = ${num(P.Zt2, 4)} Ω &nbsp;&nbsp; Z(transformer 2) = √(Z₀/K·Z₀) = ${num(P.Zt3, 4)} Ω</div>`);
@@ -873,19 +996,19 @@ ${diag}
       S('Ring impedance', tag('Formula'), `<p>A ring one and a half wavelengths around. Three arms are a quarter-wave long and one is three quarter-waves. From the sum port the two paths to each output differ by nothing, and the two paths to the difference port differ by half a wavelength, so they cancel there.</p><div class="eq">Z(ring) = √2 · Z₀ = ${num(d.proto.Zr, 4)} Ω</div>`);
     }
     if (d.lumped) {
-      const zs = d.circuit === 'wilkinson' && d.unequal ? [[d.proto.Z02, 'arm to output 1'], [d.proto.Zt2, 'transformer 1'], [d.proto.Z03, 'arm to output 2'], [d.proto.Zt3, 'transformer 2']] : d.circuit === 'ratrace' && d.unequal ? [[d.proto.Zx, 'arms 2-1, 3-4'], [d.proto.Zy, 'arm 1-3']] : d.circuit === 'wilkinson' ? d.proto.Z.map((z, k) => [z, 'section ' + (k + 1)]) : d.circuit === 'branchline' ? (d.N === 1 ? [[d.proto.Za, 'through arm'], [d.proto.Zb, 'branch arm']] : d.proto.Zs.map((z, k) => [z, 'through section ' + (k + 1)]).concat(d.proto.Zb.map((z, j) => [z, 'branch ' + (j + 1)]))) : [[d.proto.Zr, 'each arm']];
+      const zs = NW() ? d.zlist : d.circuit === 'wilkinson' && d.unequal ? [[d.proto.Z02, 'arm to output 1'], [d.proto.Zt2, 'transformer 1'], [d.proto.Z03, 'arm to output 2'], [d.proto.Zt3, 'transformer 2']] : d.circuit === 'ratrace' && d.unequal ? [[d.proto.Zx, 'arms 2-1, 3-4'], [d.proto.Zy, 'arm 1-3']] : d.circuit === 'wilkinson' ? d.proto.Z.map((z, k) => [z, 'section ' + (k + 1)]) : d.circuit === 'branchline' ? (d.N === 1 ? [[d.proto.Za, 'through arm'], [d.proto.Zb, 'branch arm']] : d.proto.Zs.map((z, k) => [z, 'through section ' + (k + 1)]).concat(d.proto.Zb.map((z, j) => [z, 'branch ' + (j + 1)]))) : [[d.proto.Zr, 'each arm']];
       S('Swap each line for inductors and capacitors', tag('Formula'), `<p>A line of impedance Z and electrical length θ behaves, at f₀, exactly like one series inductor with a shunt capacitor at each end (a π-cell). Here θ = 90° / ${d.m} = ${num(th)}° per cell.</p><div class="eq">L = Z · sin θ / ω₀ &nbsp;&nbsp;&nbsp; C(each end) = tan(θ/2) / (ω₀ · Z)</div>${zs.map(([z, nm]) => `<div class="eq">${nm}: L = ${num(z, 4)} × ${num(Math.sin(th * Math.PI / 180), 4)} / ${sci(w0)} = ${fmtL(z * Math.sin(th * Math.PI / 180) / w0)} &nbsp;&nbsp; C = ${fmtC(Math.tan(th * Math.PI / 360) / (w0 * z))}</div>`).join('')}${d.circuit === 'ratrace' ? `<p>The 3λ/4 arm is replaced by a high-pass cell (a series capacitor of 1/(ω₀·Z) with shunt inductors), which gives the same phase with one part. ${d.m === 1 ? 'Its shunt inductors resonate with the shunt capacitors at ports 2 and 4, so both are left out.' : 'Its shunt inductors combine with the shunt capacitors at ports 2 and 4 into one inductor each (L3).'}</p>` : ''}`);
       S('Add up capacitors that share a node', tag('Formula'), `<p>Capacitors to ground at the same point are in parallel, so their values add. That is why the parts list has fewer capacitors than the cell count suggests.</p><div class="eq">${d.params.map((p, i) => p.kind === 'C' ? `${p.des} = ${fmtC(st.formula[i])}` : null).filter(Boolean).join(' &nbsp;&nbsp; ')}</div>`);
       S('Test the formula values across your band', tag('Simulation'), `<p>The circuit was simulated at 41 frequencies from ${band(cfg)} with ideal parts. Worst input match ${dBs(sum.formula.s11)} dB, worst isolation ${dBs(sum.formula.iso)} dB. ${sum.formula.pass ? 'That meets your target, so the formula values are kept.' : `That misses your ${spec.rl} dB target.`} The formulas are exact only at f₀: the π-cells are a low-pass filter with cutoff at ${fmtF(d.cutoff)}.</p>`);
       if (st.opt) S('Optimise all values together', tag('Optimiser'), `<p>${st.optInfo.dims} values were allowed to change at once. The optimiser (differential evolution) bred a population of candidate designs for ${st.optInfo.gens} generations, simulating each across the band and keeping whichever had the best worst-case figure. Result with ideal parts: input match ${dBs(sum.opt.s11)} dB, output match ${dBs(sum.opt.s22)} dB, isolation ${dBs(sum.opt.iso)} dB${d.circuit === 'wilkinson' ? '' : `, imbalance ${sum.opt.imb.toFixed(2)} dB`}.</p><p>The values no longer follow the formulas. Typically the capacitors shrink (raising the cutoff) and the resistors trade places to keep the match.</p>`);
       S('Round to values you can buy', tag('Standard values'), `<p>Each value was rounded to the nearest ${cfg.parts.lcSeries} (L, C) or ${cfg.parts.rSeries} (R) value. Then neighbouring standard values were tried one part at a time and kept when they improved the worst in-band figure${st.refChanged ? ` (${st.refChanged} swap${st.refChanged > 1 ? 's' : ''} helped)` : ' (none helped)'}.</p>`);
-      S('Add real part losses', tag('Simulation'), `<p>The final column is simulated with inductor Q = ${cfg.parts.qL} and capacitor Q = ${cfg.parts.qC}. Each inductor gets a series resistance and each capacitor a parallel conductance:</p><div class="eq">R(series) = ω·L / Q &nbsp;&nbsp;&nbsp; G(parallel) = ω·C / Q</div><p>${d.unequal ? `Loss to ${theOut(0)}: ${sum.use.l1[0].toFixed(2)}–${sum.use.l1[1].toFixed(2)} dB (ideal ${idealLoss()[0].toFixed(2)}); to ${theOut(1)}: ${sum.use.l2[0].toFixed(2)}–${sum.use.l2[1].toFixed(2)} dB (ideal ${idealLoss()[1].toFixed(2)}).` : `Loss to each output rises from the ideal 3.01 dB to ${sum.use.ilMin.toFixed(2)}–${sum.use.ilMax.toFixed(2)} dB across the band.`}</p>`);
+      S('Add real part losses', tag('Simulation'), `<p>The final column is simulated with inductor Q = ${cfg.parts.qL} and capacitor Q = ${cfg.parts.qC}. Each inductor gets a series resistance and each capacitor a parallel conductance:</p><div class="eq">R(series) = ω·L / Q &nbsp;&nbsp;&nbsp; G(parallel) = ω·C / Q</div><p>${d.unequal ? `Loss to ${theOut(0)}: ${sum.use.l1[0].toFixed(2)}–${sum.use.l1[1].toFixed(2)} dB (ideal ${idealLoss()[0].toFixed(2)}); to ${theOut(1)}: ${sum.use.l2[0].toFixed(2)}–${sum.use.l2[1].toFixed(2)} dB (ideal ${idealLoss()[1].toFixed(2)}).` : `Loss to each output rises from the ideal ${idealDb().toFixed(2)} dB to ${sum.use.ilMin.toFixed(2)}–${sum.use.ilMax.toFixed(2)} dB across the band.`}</p>`);
     } else {
       const ph = st.phys, sub = cfg.sub, ms = cfg.tech === 'ms';
       S('Track width for each impedance', tag(ms ? 'Hammerstad–Jensen model' : 'Cohn / Wheeler model'), `<p>${ms ? `The microstrip equations give impedance from width, not the other way round. So the width is found by trying values until the model returns the impedance you need (εr = ${sub.er}, h = ${sub.h} mm, copper ${sub.t} mm).` : `Stripline impedance depends on the track width and the ground-to-ground spacing (εr = ${sub.er}, b = ${sub.b} mm, copper ${sub.t} mm). The width is found by trying values until the model returns the impedance you need.`}</p>${d.params.map((p, i) => p.kind === 'Z' ? `<div class="eq">${p.des}: ${num(ph[i].Z, 4)} Ω → W = ${ph[i].W.toFixed(3)} mm${ms ? ` &nbsp;&nbsp; W/h = ${num(ph[i].W / sub.h)} &nbsp;&nbsp; ε(eff) = ${num(ph[i].eeffF, 4)}` : ''}</div>` : '').join('')}`);
       S('Line length', tag('Formula'), `<p>The wave travels slower on the board than in air by √ε(eff)${ms ? ', which depends on the width, so each line has its own wavelength' : ' = √εr, because stripline is fully inside the dielectric'}.</p><div class="eq">λ/4 = c / (4 · f₀ · √ε(eff))</div>${d.params.map((p, i) => p.kind === 'Z' ? `<div class="eq">${p.des}: λ/4 = ${fmtLen(ph[i].lamG / 4 * 1000)}</div>` : '').join('')}`);
       if (d.circuit === 'wilkinson') S('Round the resistors', tag('Standard values'), `<p>Resistors are rounded to ${cfg.parts.rSeries}, then neighbouring values are tried and kept if they improve the worst in-band figure. Use small thin-film chip resistors (0402 or 0603) so their own inductance stays low.</p>`);
-      S('Add board losses and dispersion', tag('Simulation'), `<p>The final column includes copper loss, dielectric loss (loss tangent ${sub.tand})${ms ? ' and the small rise of ε(eff) with frequency (Kirschning–Jansen)' : ''}. Line loss here is about ${num(Object.values(ph)[0].lossDbPerM * Object.values(ph)[0].lamG / 4, 2)} dB per quarter-wave. ${d.unequal ? `Loss to ${theOut(0)}: ${sum.use.l1[0].toFixed(2)}–${sum.use.l1[1].toFixed(2)} dB (ideal ${idealLoss()[0].toFixed(2)}); to ${theOut(1)}: ${sum.use.l2[0].toFixed(2)}–${sum.use.l2[1].toFixed(2)} dB (ideal ${idealLoss()[1].toFixed(2)}).` : `Loss to each output across the band: ${sum.use.ilMin.toFixed(2)}–${sum.use.ilMax.toFixed(2)} dB (3.01 dB is a perfect split).`}</p>`);
+      S('Add board losses and dispersion', tag('Simulation'), `<p>The final column includes copper loss, dielectric loss (loss tangent ${sub.tand})${ms ? ' and the small rise of ε(eff) with frequency (Kirschning–Jansen)' : ''}. Line loss here is about ${num(Object.values(ph)[0].lossDbPerM * Object.values(ph)[0].lamG / 4, 2)} dB per quarter-wave. ${d.unequal ? `Loss to ${theOut(0)}: ${sum.use.l1[0].toFixed(2)}–${sum.use.l1[1].toFixed(2)} dB (ideal ${idealLoss()[0].toFixed(2)}); to ${theOut(1)}: ${sum.use.l2[0].toFixed(2)}–${sum.use.l2[1].toFixed(2)} dB (ideal ${idealLoss()[1].toFixed(2)}).` : `Loss to each output across the band: ${sum.use.ilMin.toFixed(2)}–${sum.use.ilMax.toFixed(2)} dB (${idealDb().toFixed(2)} dB is a perfect split).`}</p>`);
     }
     return o.join('');
   }
@@ -920,7 +1043,8 @@ ${diag}
     if (d.circuit === 'wilkinson') rows.push(['Output match, worst', s => dBs(s.s22) + ' dB', s => s.s22 <= -spec.rl + 0.05, `≤ −${spec.rl} dB`]);
     rows.push(['Isolation, worst', s => dBs(s.iso) + ' dB', s => s.iso <= -spec.rl + 0.05, `≤ −${spec.rl} dB`]);
     if (d.unequal) outNames().forEach((n, i) => rows.push([`Loss to ${n}`, s => s['l' + (i + 1)][0].toFixed(2) + '–' + s['l' + (i + 1)][1].toFixed(2) + ' dB', null, `${idealLoss()[i].toFixed(2)} dB ideal`]));
-    else rows.push(['Loss to each output', s => s.ilMin.toFixed(2) + '–' + s.ilMax.toFixed(2) + ' dB', null, '3.01 dB ideal']);
+    else rows.push(['Loss to each output', s => s.ilMin.toFixed(2) + '–' + s.ilMax.toFixed(2) + ' dB', null, idealDb().toFixed(2) + ' dB ideal']);
+    if (NW()) { rows.push(['Spread between outputs, worst', s => s.imb.toFixed(2) + ' dB', s => s.imb <= spec.imb + 0.01, `≤ ${spec.imb} dB`]); rows.push(['Phase spread between outputs, worst', s => s.phErr.toFixed(1) + '°', s => s.phErr <= spec.ph + 0.05, `≤ ${spec.ph}°`]); }
     if (d.circuit === 'wilkinson' && d.unequal) rows.push(['Split error, worst', s => s.imb.toFixed(2) + ' dB', s => s.imb <= spec.imb + 0.01, `≤ ${spec.imb} dB`]);
     if (d.circuit !== 'wilkinson') {
       rows.push([d.unequal ? 'Split error, worst' : 'Amplitude imbalance, worst', s => s.imb.toFixed(2) + ' dB', s => s.imb <= spec.imb + 0.01, `≤ ${spec.imb} dB`]);
@@ -944,13 +1068,14 @@ ${diag}
       wilk ? ['Output match, worst', dBs(u.s22), 'dB', ok(u.s22 <= -spec.rl + 0.05, `target ≤ −${spec.rl}`)] : null,
       ['Isolation, worst', dBs(u.iso), 'dB', ok(u.iso <= -spec.rl + 0.05, `target ≤ −${spec.rl}`)],
       ...(d.unequal ? outNames().map((n, i) => [`Loss to ${n}`, `${u['l' + (i + 1)][0].toFixed(2)}–${u['l' + (i + 1)][1].toFixed(2)}`, 'dB', `ideal ${idealLoss()[i].toFixed(2)} dB`])
-        : [['Loss to each output', `${u.ilMin.toFixed(2)}–${u.ilMax.toFixed(2)}`, 'dB', '3.01 dB is a perfect split']]),
+        : [['Loss to each output', `${u.ilMin.toFixed(2)}–${u.ilMax.toFixed(2)}`, 'dB', `${idealDb().toFixed(2)} dB is a perfect ${NW() ? d.ways + '-way ' : ''}split`]]),
+      NW() ? ['Spread between outputs', u.imb.toFixed(2), `dB · ${u.phErr.toFixed(1)}°`, ok(u.imb <= spec.imb + 0.01 && u.phErr <= spec.ph + 0.05, `target ≤ ${spec.imb} dB, ${spec.ph}°`)] :
       wilk && !d.unequal ? null : [d.unequal ? 'Split error, worst' : 'Balance, worst', u.imb.toFixed(2), wilk ? 'dB' : `dB · ${u.phErr.toFixed(1)}°`, ok(u.imb <= spec.imb + 0.01 && (wilk || u.phErr <= spec.ph + 0.05), wilk ? `target ≤ ${spec.imb} dB` : `target ≤ ${spec.imb} dB, ${spec.ph}°`)],
       ['Builds that pass', Math.round(100 * mc.yield), '%', `of ${mc.runs} with part tolerances`]
     ].filter(Boolean);
-    const names = wilk ? ['Input match (S11)', 'Output match (S22)', 'Isolation between outputs (S32)'] : ['Input match (S11)', 'Isolation (S41)'];
+    const names = NW() ? ['Input match (S11)', 'Output match, worst output', 'Isolation, worst pair of outputs'] : wilk ? ['Input match (S11)', 'Output match (S22)', 'Isolation between outputs (S32)'] : ['Input match (S11)', 'Isolation (S41)'];
     const keys = wilk ? ['s11', 's22', 'iso'] : ['s11', 'iso'];
-    const splitNames = wilk ? (d.unequal ? ['To output 1 (S21)', 'To output 2 (S31)'] : ['To each output (S21)']) : d.circuit === 'branchline' ? ['Through (S21)', 'Coupled (S31)'] : ['Output A (S21)', 'Output B (S31)'], splitKeys = wilk && !d.unequal ? ['thru'] : ['thru', 'coup'];
+    const splitNames = NW() ? ['Strongest output', 'Weakest output'] : wilk ? (d.unequal ? ['To output 1 (S21)', 'To output 2 (S31)'] : ['To each output (S21)']) : d.circuit === 'branchline' ? ['Through (S21)', 'Coupled (S31)'] : ['Output A (S21)', 'Output B (S31)'], splitKeys = wilk && !d.unequal && !NW() ? ['thru'] : ['thru', 'coup'];
     const ghostName = d.lumped ? 'textbook-formula values' : 'ideal lossless lines';
     const tolText = d.lumped ? `inductors ±${num(tol.L * 100)}%, capacitors ±${num(tol.C * 100)}%, resistors ±${num(tol.R * 100)}%` : `εr ±${tol.er}, track width ±${num(tol.w * 100)}%${wilk ? `, resistors ±${num(tol.R * 100)}%` : ''}`;
     const TABS = [['design', d.lumped ? 'Parts' : 'Dimensions'], ['perf', 'Performance'], ['what', 'What if?'], ['tol', 'Tolerance'], ['how', 'How it was calculated'], ['src', 'Limits and sources']];
@@ -972,7 +1097,8 @@ ${diag}
     <h2 class="ponly ptitle">${d.lumped ? 'Parts' : 'Dimensions'}</h2>
     <div class="blk"><h3><span class="grow">Schematic</span><button type="button" class="btn" id="copy">Copy ${d.lumped ? 'parts' : 'dimensions'} list</button></h3>
       <div class="schem scroll">${schematic()}</div></div>
-    ${d.lumped ? '' : (() => { st.layoutNote = ''; const L = layoutSvg(); return `<div class="blk"><h3>Board layout, to scale</h3>
+    ${!d.lumped && NW() ? `<div class="blk"><h3>Board layout, to scale</h3><p class="sub">The layout preview for 3 or more outputs is not ready yet. The track sizes below are complete.</p></div>` : ''}
+    ${d.lumped || NW() ? '' : (() => { st.layoutNote = ''; const L = layoutSvg(); return `<div class="blk"><h3>Board layout, to scale</h3>
       <p class="sub">Top view of the copper${cfg.tech === 'sl' ? ' on the inner layer' : ''}, drawn from the real widths and lengths. Hover a track for its numbers. Copper area about <b>${L.size[0].toFixed(1)} × ${L.size[1].toFixed(1)} mm</b>, plus connectors. Feed lines are ${num(cfg.z0)} Ω (${L.w50.toFixed(2)} mm).${L.narrow ? ' <b style="color:var(--bad)">Red tracks are narrower than your fab limit.</b>' : ''}</p>
       <div class="board">${L.svg}</div>
       <p class="note">A preview, not a finished layout: folds are drawn square, ${d.circuit === 'wilkinson' ? 'the resistor is a 0603 chip across the gap, ' : ''}and junction and bend effects are not corrected. Mitre the corners and check the layout in an EM simulator before ordering.${st.layoutNote ? ' ' + st.layoutNote : ''}</p></div>`; })()}
@@ -988,7 +1114,7 @@ ${diag}
 
   <div class="panel-body" id="pane-perf" role="tabpanel" ${tab === 'perf' ? '' : 'hidden'}>
     <h2 class="ponly ptitle">Performance</h2>
-    <div class="blk${meas ? '' : ' noprint'}"><h3>Compare with your measurement</h3>
+    ${NW() ? '<div class="blk noprint"><h3>Compare with your measurement</h3><p class="sub">Loading a measured file works for 2-output designs for now.</p></div>' : ''}<div class="blk${meas ? '' : ' noprint'}" ${NW() ? 'hidden' : ''}><h3>Compare with your measurement</h3>
       <p class="sub">Load a Touchstone file from your VNA or simulator (Qucs-S, ADS, Sonnet). It is drawn as dotted lines on both charts. ${wilk ? 'A 3-port file' : 'A 4-port file'} gives every curve; a 2-port file gives the pair you measured. Port order: 1 input, 2 ${wilk ? 'output 1' : 'through'}, 3 ${wilk ? 'output 2' : 'coupled'}${wilk ? '' : ', 4 isolated'}. The file stays in your browser.</p>
       <div class="row noprint"><label class="btn" for="measfile">Choose .s2p / .s3p / .s4p file</label><input type="file" id="measfile" accept=".s2p,.s3p,.s4p,.S2P,.S3P,.S4P" hidden>
         ${meas ? `<span class="hint">${meas.name} · ${meas.n}-port · ${meas.f.length} points, ${fmtF(meas.f[0])}–${fmtF(meas.f[meas.f.length - 1])}</span><button type="button" class="btn" id="measclear">Remove</button>` : ''}</div>
@@ -999,7 +1125,7 @@ ${diag}
     <div class="blk"><h3>Match and isolation</h3><p class="sub">Lower is better. Every curve should stay under the dashed target line inside the shaded band.</p>
       <div class="legend">${names.map((n, i) => `<span><i class="c${i + 1}"></i>${n}</span>`).join('')}${meas ? '<span><i class="m"></i>dotted: measured</span>' : ''}</div>
       <div class="chart" id="ch-main"></div></div>
-    <div class="blk"><h3>Power split</h3><p class="sub">${d.unequal ? `Power reaching each output. The ideal split is ${idealLoss()[0].toFixed(2)} dB to ${theOut(0)} and ${idealLoss()[1].toFixed(2)} dB to ${theOut(1)}.` : wilk ? 'Power reaching each output. Both outputs follow the same curve; 3.01 dB is a perfect split.' : 'The two outputs should sit on top of each other near 3 dB.'}</p>
+    <div class="blk"><h3>Power split</h3><p class="sub">${NW() ? `The strongest and weakest of the ${d.ways} outputs. ${idealDb().toFixed(2)} dB is a perfect ${d.ways}-way split, so both lines should sit close to it.` : d.unequal ? `Power reaching each output. The ideal split is ${idealLoss()[0].toFixed(2)} dB to ${theOut(0)} and ${idealLoss()[1].toFixed(2)} dB to ${theOut(1)}.` : wilk ? 'Power reaching each output. Both outputs follow the same curve; 3.01 dB is a perfect split.' : 'The two outputs should sit on top of each other near 3 dB.'}</p>
       <div class="legend">${splitNames.map((n, i) => `<span><i class="c${i + 1}"></i>${n}</span>`).join('')}${meas ? '<span><i class="m"></i>dotted: measured</span>' : ''}</div>
       <div class="chart" id="ch-zoom"></div>
       <label class="check" style="margin-top:8px"><input type="checkbox" id="ovl" ${overlay ? 'checked' : ''}><span>Also show the ${ghostName} as dashed lines</span></label></div>

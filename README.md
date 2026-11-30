@@ -23,6 +23,7 @@ For each design it shows:
 - **S-parameter curves** across the band, with the textbook-formula design as a dashed overlay.
 - **Tolerance check:** 200 simulated builds with parts picked at random inside their tolerances.
 - **Warnings** such as a lumped low-pass cutoff inside your band, tracks too narrow to make, or lines too long for a board.
+- **N-way Wilkinson (3 to 8 outputs):** the textbook star (N arms of Z₀·√N, resistors of Z₀ to one centre point) or a tree of 2-way stages that lies flat on a PCB. Odd counts use an unequal stage; short paths get Z₀ phase-matching lines. Every output pair is checked for isolation, plus amplitude and phase spread. Lumped or lines, with schematic, Qucs-S export and tolerance analysis.
 - **Line calculator:** a second tool for microstrip, coupled microstrip, stripline and coupled stripline. Analyze (W, S, L to Z even, Z odd, effective εr, delay, losses, Zdiff) and synthesize (impedances to W, S, L), using the same published models as the KiCad PCB calculator. A coupling-in-dB helper fills Z even and Z odd, with an 8.34 dB button for each half of a 3 dB tandem.
 - **What if? tab:** a slider for every part and track (−50% to +50%), plus one that moves all L and C or all line lengths together. The design and the changed version are drawn on top of each other, with a plain explanation of why that part matters and what changed in your band.
 - **Print or save as PDF:** a clean A4 sheet with your inputs, the result, schematic, layout, parts or track table, charts, tolerance and every calculation step.
