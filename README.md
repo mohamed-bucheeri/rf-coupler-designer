@@ -4,6 +4,8 @@
 
 A browser calculator that designs RF power dividers and hybrid couplers for the band you need. Enter the frequency band, pick a circuit and how you will build it, and it gives you buildable part values or track sizes. It then simulates the result across your band, explains every number, and tells you when a method stops working.
 
+[![RF Coupler Designer: a 2-section microstrip Wilkinson divider with its results and schematic](docs/screenshot.png)](https://mohamed-bucheeri.github.io/rf-coupler-designer/)
+
 Built by Mohamed Bucheeri, Communications and Networks Engineering, Bahrain Polytechnic.
 
 Useful if you are looking for a: Wilkinson power divider / power splitter calculator, branch-line or quadrature (90°) hybrid coupler calculator, rat-race (180°) hybrid calculator, coupled-line or tandem directional coupler calculator, microstrip and stripline width calculator, or an RF design tool that exports to Qucs-S, EasyEDA and KiCad.
