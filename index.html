@@ -319,14 +319,16 @@ html.printing * { -webkit-print-color-adjust: exact; print-color-adjust: exact; 
 <main class="grid" id="designer">
 <form class="panel" id="form" autocomplete="off">
   <h2>Describe what you need</h2>
-  <label class="mini" id="row-example">Start from an example
+  <label class="mini" id="row-example">Design
     <select id="example">
-      <option value="">Choose a ready-made design…</option>
+      <option value="">✏️ My own design</option>
+      <optgroup label="…or start from a ready-made design">
       <option value="wilkinson-lumped-2-2-1-10-30-M-50-15-a-4p4-0p02-1p6-1p6-0p035-0p15-E24-E24-40-500-5-5-1-0p2-10-0-2-star">10–30 MHz Wilkinson, L-C parts, 2 sections, 2 cells</option>
       <option value="branchline-ms-3-1-1-2p3-2p7-G-50-15-a-4p4-0p02-1p6-1p6-0p035-0p15-E24-E24-40-500-5-5-1-0p2-10-0-2-star">2.5 GHz branch-line, 3 sections, FR4 1.6 mm</option>
       <option value="ratrace-ms-1-1-1-650-700-M-50-15-a-4p4-0p02-1p6-1p6-0p035-0p15-E24-E24-40-500-5-5-1-0p2-10-0-2-star">675 MHz rat-race, FR4 1.6 mm</option>
       <option value="wilkinson-ms-1-1-1-2p4-2p5-G-50-15-a-4p4-0p02-1p6-1p6-0p035-0p15-E24-E24-40-500-5-5-1-0p2-10-0-4-tree">2.4 GHz Wi-Fi 4-way splitter (tree), FR4 1.6 mm</option>
       <option value="wilkinson-ms-1-1-1-0p95-1p05-G-50-15-a-4p4-0p02-1p6-1p6-0p035-0p15-E24-E24-40-500-5-5-1-0p2-10-3-2-star">1 GHz Wilkinson with a 3 dB unequal split</option>
+      </optgroup>
     </select>
   </label>
 
@@ -3589,13 +3591,24 @@ ${diag}
   $('preset').addEventListener('change', () => { const p = PRESETS[$('preset').value]; if (p) { $('er').value = p[0]; $('tand').value = p[1]; $('h').value = p[2]; $('t').value = p[3]; } });
   ['er', 'tand', 'h', 't'].forEach(id => $(id).addEventListener('input', () => { if (radio('tech') === 'ms') $('preset').value = 'custom'; }));
   // ready-made examples: each is a share-link code; loading one fills the whole form
-  $('example').addEventListener('change', e => { e.stopPropagation(); const c = e.target.value; if (!c) return; applyLink('d-' + c); e.target.value = ''; tab = 'design'; syncForm(); saveForm(); writeHash(); compute(); });
+  // The menu shows which design you are on: a ready-made one while it is untouched,
+  // "My own design" as soon as you change any value (or pick that entry).
+  let exPick = null; // { opt: option value, code: the full link code right after loading it }
+  const exShow = () => { $('example').value = (exPick && linkCode() === exPick.code) ? exPick.opt : ''; };
+  $('example').addEventListener('change', e => {
+    e.stopPropagation(); const c = e.target.value;
+    if (!c) { exPick = null; return; }   // "My own design": keep the current values, just stop calling it an example
+    applyLink('d-' + c); tab = 'design'; syncForm(); saveForm(); writeHash();
+    exPick = { opt: c, code: linkCode() }; exShow(); compute();
+  });
   $('example').addEventListener('input', e => e.stopPropagation());
-  $('form').addEventListener('input', changed); $('form').addEventListener('change', changed);
+  $('form').addEventListener('input', () => { changed(); exShow(); }); $('form').addEventListener('change', () => { changed(); exShow(); });
   $('form').addEventListener('submit', e => e.preventDefault());
   if (!applyLink(location.hash.slice(1))) loadForm();
-  syncForm(); writeHash(); compute();
-  window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (h !== linkCode() && applyLink(h)) { syncForm(); saveForm(); compute(); } });
+  syncForm(); writeHash();
+  { const now = linkCode(); for (const o of $('example').querySelectorAll('option[value]')) { if (!o.value) continue; const keep = now; applyLink('d-' + o.value); const c = linkCode(); applyLink(keep); if (c === now) { exPick = { opt: o.value, code: c }; break; } } syncForm(); exShow(); }
+  compute();
+  window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (h !== linkCode() && applyLink(h)) { syncForm(); saveForm(); exShow(); compute(); } });
   window.__rf = { get st() { return st; }, compute, qucsSch: k => qucsSch(k), touchstone: k => touchstone(k), mergePairs: () => mergePairs(), layoutDxf: () => layoutDxf(), layoutKicad: () => layoutKicad(), layoutEasyeda: () => layoutEasyeda(), zipOne, saveText };
 })();
 

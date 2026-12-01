@@ -1705,12 +1705,23 @@ ${diag}
   $('preset').addEventListener('change', () => { const p = PRESETS[$('preset').value]; if (p) { $('er').value = p[0]; $('tand').value = p[1]; $('h').value = p[2]; $('t').value = p[3]; } });
   ['er', 'tand', 'h', 't'].forEach(id => $(id).addEventListener('input', () => { if (radio('tech') === 'ms') $('preset').value = 'custom'; }));
   // ready-made examples: each is a share-link code; loading one fills the whole form
-  $('example').addEventListener('change', e => { e.stopPropagation(); const c = e.target.value; if (!c) return; applyLink('d-' + c); e.target.value = ''; tab = 'design'; syncForm(); saveForm(); writeHash(); compute(); });
+  // The menu shows which design you are on: a ready-made one while it is untouched,
+  // "My own design" as soon as you change any value (or pick that entry).
+  let exPick = null; // { opt: option value, code: the full link code right after loading it }
+  const exShow = () => { $('example').value = (exPick && linkCode() === exPick.code) ? exPick.opt : ''; };
+  $('example').addEventListener('change', e => {
+    e.stopPropagation(); const c = e.target.value;
+    if (!c) { exPick = null; return; }   // "My own design": keep the current values, just stop calling it an example
+    applyLink('d-' + c); tab = 'design'; syncForm(); saveForm(); writeHash();
+    exPick = { opt: c, code: linkCode() }; exShow(); compute();
+  });
   $('example').addEventListener('input', e => e.stopPropagation());
-  $('form').addEventListener('input', changed); $('form').addEventListener('change', changed);
+  $('form').addEventListener('input', () => { changed(); exShow(); }); $('form').addEventListener('change', () => { changed(); exShow(); });
   $('form').addEventListener('submit', e => e.preventDefault());
   if (!applyLink(location.hash.slice(1))) loadForm();
-  syncForm(); writeHash(); compute();
-  window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (h !== linkCode() && applyLink(h)) { syncForm(); saveForm(); compute(); } });
+  syncForm(); writeHash();
+  { const now = linkCode(); for (const o of $('example').querySelectorAll('option[value]')) { if (!o.value) continue; const keep = now; applyLink('d-' + o.value); const c = linkCode(); applyLink(keep); if (c === now) { exPick = { opt: o.value, code: c }; break; } } syncForm(); exShow(); }
+  compute();
+  window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (h !== linkCode() && applyLink(h)) { syncForm(); saveForm(); exShow(); compute(); } });
   window.__rf = { get st() { return st; }, compute, qucsSch: k => qucsSch(k), touchstone: k => touchstone(k), mergePairs: () => mergePairs(), layoutDxf: () => layoutDxf(), layoutKicad: () => layoutKicad(), layoutEasyeda: () => layoutEasyeda(), zipOne, saveText };
 })();
