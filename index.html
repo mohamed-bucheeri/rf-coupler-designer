@@ -1901,8 +1901,8 @@ if (typeof module !== 'undefined') module.exports = TL;
     }
     if (n === 2) {
       if (measMode === 'iso') m.iso = [1, 0];
-      else { m.s11 = [0, 0]; if (w) { m.thru = [1, 0]; m.s22 = [1, 1]; } else m[measMode === 'io1' ? 'thru' : 'coup'] = [1, 0]; }
-    } else if (w && n === 3) { m.s11 = [0, 0]; m.s22 = [[1, 1], [2, 2]]; m.iso = [2, 1]; m.thru = [1, 0]; }
+      else { m.s11 = [0, 0]; if (w) { m[measMode === 'io2' ? 'coup' : 'thru'] = [1, 0]; m.s22 = [1, 1]; } else m[measMode === 'io1' ? 'thru' : 'coup'] = [1, 0]; }
+    } else if (w && n === 3) { m.s11 = [0, 0]; m.s22 = [[1, 1], [2, 2]]; m.iso = [2, 1]; m.thru = [1, 0]; m.coup = [2, 0]; }
     else if (!w && n === 4) { m.s11 = [0, 0]; m.iso = [3, 0]; m.thru = [1, 0]; m.coup = [2, 0]; }
     else if (!w && n === 3) { m.s11 = [0, 0]; m.thru = [1, 0]; m.coup = [2, 0]; }
     else return { unusable: `A ${n}-port file does not match a ${w ? '3-port divider' : '4-port hybrid'}.` };
@@ -1931,6 +1931,10 @@ if (typeof module !== 'undefined') module.exports = TL;
     const inband = fb.some((x, i) => Object.values(c).some(a => isFinite(a[i])));
     if (!inband) return `<p class="note">The file covers ${fmtF(meas.f[0])}–${fmtF(meas.f[meas.f.length - 1])}, which does not overlap your band.</p>`;
     const worst = k => Math.max(...c[k].filter(isFinite)), rows = [];
+    // simulated loss to one output, at the same in-band points the measured file covers
+    const simRange = k => { const sim = RF.linspace(st.cfg.f1, st.cfg.f2, 81), net = st.d.build(st.use, { real: true, phys: st.phys }), a = [];
+      sim.forEach((x, i) => { if (!isFinite(c[k][i])) return; a.push(-RF.figures(st.d.circuit, RF.simulate(net, x), st.cfg.spec.split || 0)[k]); });
+      return a.length ? Math.min(...a).toFixed(2) + '–' + Math.max(...a).toFixed(2) + ' dB' : '–'; };
     if (c.s11) rows.push(['Input match, worst', dBs(worst('s11')) + ' dB', dBs(st.sum.use.s11) + ' dB']);
     if (c.s22) rows.push(['Output match, worst', dBs(worst('s22')) + ' dB', dBs(st.sum.use.s22) + ' dB']);
     if (c.iso) rows.push(['Isolation, worst', dBs(worst('iso')) + ' dB', dBs(st.sum.use.iso) + ' dB']);
@@ -1943,8 +1947,8 @@ if (typeof module !== 'undefined') module.exports = TL;
       let ps = 0; meas.f.forEach((x, r) => { if (x < st.cfg.f1 || x > st.cfg.f2) return; const p0 = Math.atan2(meas.S[r][1][0].im, meas.S[r][1][0].re) * 180 / Math.PI; let lo = 0, hi = 0;
         for (let j = 2; j <= st.d.ways; j++) { const q = RF.wrap(Math.atan2(meas.S[r][j][0].im, meas.S[r][j][0].re) * 180 / Math.PI - p0); lo = Math.min(lo, q); hi = Math.max(hi, q); } ps = Math.max(ps, hi - lo); });
       rows.push(['Phase spread between outputs, worst', ps.toFixed(1) + '°', st.sum.use.phErr.toFixed(1) + '°']);
-    } else if (c.thru) rows.push([w ? (NW() ? 'Loss to this output' : 'Loss to the output') : 'Loss to through', lossTxt('thru'), `${st.sum.use.ilMin.toFixed(2)}–${st.sum.use.ilMax.toFixed(2)} dB`]);
-    if (c.coup && !NW()) rows.push(['Loss to coupled', lossTxt('coup'), `${st.sum.use.ilMin.toFixed(2)}–${st.sum.use.ilMax.toFixed(2)} dB`]);
+    } else if (c.thru) rows.push([w ? (NW() ? 'Loss to this output' : 'Loss to output 1') : 'Loss to through', lossTxt('thru'), NW() ? `${st.sum.use.ilMin.toFixed(2)}–${st.sum.use.ilMax.toFixed(2)} dB` : simRange('thru')]);
+    if (c.coup && !NW()) rows.push([w ? 'Loss to output 2' : 'Loss to coupled', lossTxt('coup'), simRange('coup')]);
     const covered = meas.f[0] <= st.cfg.f1 && meas.f[meas.f.length - 1] >= st.cfg.f2;
     return `<div class="scroll" style="margin-top:12px"><table><thead><tr><th>Across ${band(st.cfg)}</th><th class="n use">Measured</th><th class="n">Simulated</th></tr></thead><tbody>${rows.map(r => `<tr><td>${r[0]}</td><td class="n use">${r[1]}</td><td class="n dim">${r[2]}</td></tr>`).join('')}</tbody></table></div>${covered ? '' : `<p class="note">The file only covers part of your band (${fmtF(meas.f[0])}–${fmtF(meas.f[meas.f.length - 1])}); worst values are for that part.</p>`}`;
   }
@@ -2120,7 +2124,34 @@ ${diag}
       const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' })); a.download = name;
       document.body.appendChild(a); a.click(); a.remove(); ok = true;
     } catch (e) { ok = false; }
-    msgEl.textContent = ok ? `Saved ${name}. If nothing downloaded, use Copy and paste into a new .sch file.` : 'Download blocked here. Use Copy.';
+    msgEl.textContent = ok ? `Saved ${name}. If nothing downloaded, use Copy and paste it into a new file named ${name}.` : 'Download blocked here. Use Copy.';
+  }
+
+
+  /* ---------- Touchstone export of the simulated S-parameters ---------- */
+  // Touchstone 1.1: '# Hz S RI R z0', frequencies rising, at most 4 pairs per data line.
+  // 2-port files list S11 S21 S12 S22; bigger files go row by row (S11 S12 S13 …, then S21 …).
+  function portNamesOf(d) {
+    if (d.portNames) return d.portNames;
+    if (d.circuit === 'wilkinson') return ['Input', 'Output 1', 'Output 2'];
+    return d.circuit === 'branchline' ? ['Input', 'Through', 'Coupled', 'Isolated'] : ['Input (Σ)', 'Output A', 'Output B', 'Isolated (Δ)'];
+  }
+  function touchstone(kind) {
+    const { d, cfg } = st, board = kind === 'board';
+    const net = board ? d.build(st.use, { real: true, phys: st.phys }) : d.build(st.use);
+    const n = net.ports.length, fs = RF.linspace(st.freqs[0], st.freqs[st.freqs.length - 1], 401), names = portNamesOf(d);
+    const g = v => (Math.abs(v) < 1e-15 ? 0 : v).toExponential(9);
+    const lines = [`! ${title()}`, `! Made with RF Coupler Designer, ${new Date().toISOString().slice(0, 10)}`,
+      `! ${board ? (d.lumped ? 'Your design with standard values and part losses (Q)' : 'Your design on the real board: line losses and dispersion') : (d.lumped ? 'Your design with standard values, lossless parts' : 'Your design with ideal lossless lines')}`,
+      `! Band ${band(cfg)}, reference impedance ${num(cfg.z0)} ohm`, '! Ports: ' + names.map((x, i) => `${i + 1} = ${x}`).join(', '),
+      `! Open this exact design: ${shareUrl()}`, `# Hz S RI R ${num(cfg.z0)}`];
+    const order = n === 2 ? [[0, 0], [1, 0], [0, 1], [1, 1]] : Array.from({ length: n * n }, (_, k) => [Math.floor(k / n), k % n]);
+    fs.forEach(f => {
+      const S = RF.simulate(net, f), pairs = order.map(([i, j]) => { const k = i * n + j; return g(S.re[k]) + ' ' + g(S.im[k]); });
+      for (let k = 0; k < pairs.length; k += 4) lines.push((k === 0 ? f.toFixed(0).padStart(12) : ' '.repeat(12)) + '  ' + pairs.slice(k, k + 4).join('  '));
+    });
+    const slug = title().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+    return { name: `${slug}${board ? '' : '_ideal'}.s${n}p`, text: lines.join('\n') + '\n', n };
   }
 
   /* ---------- compute ---------- */
@@ -2956,6 +2987,12 @@ ${diag}
       <div class="chart" id="ch-zoom"></div>
       <label class="check" style="margin-top:8px"><input type="checkbox" id="ovl" ${overlay ? 'checked' : ''}><span>Also show the ${ghostName} as dashed lines</span></label></div>
     <div class="blk"><h3>Worst values across ${band(cfg)}</h3>${perfTable()}</div>
+    <div class="blk noprint"><h3>Save the simulated results</h3>
+      <p class="sub">A Touchstone file (.s${st.d.ports.length}p) of these curves, 401 points from ${fmtF(st.freqs[0])} to ${fmtF(st.freqs[st.freqs.length - 1])}. Open it in Qucs-S, a VNA's software, scikit-rf or MATLAB, or load it next to a measurement. Ports: ${portNamesOf(d).map((x, i) => `${i + 1} = ${x}`).join(', ')}.</p>
+      <div class="row">
+        <button type="button" class="btn" id="tx-board">Download ${d.lumped ? 'with part losses' : 'on your board'} (.s${st.d.ports.length}p)</button><button type="button" class="btn" id="tc-board">Copy</button>
+        <button type="button" class="btn" id="tx-ideal">Download ${d.lumped ? 'lossless' : 'ideal lines'}</button><button type="button" class="btn" id="tc-ideal">Copy</button>
+      </div><p class="hint" id="tx-msg" aria-live="polite" style="margin-top:6px"></p></div>
 
   </div>
 
@@ -3046,6 +3083,13 @@ ${diag}
         try { navigator.clipboard.writeText(f.text).then(() => { msg.textContent = `Copied. Paste into a text file and save it as ${f.name}.`; }, () => { msg.textContent = 'Copy blocked here. Use Download on the GitHub site.'; }); }
         catch (e) { msg.textContent = 'Copy blocked here. Use Download on the GitHub site.'; } });
     });
+    ['board', 'ideal'].forEach(k => {
+      const dl = $('tx-' + k), cp = $('tc-' + k), msg = $('tx-msg');
+      if (dl) dl.addEventListener('click', () => { const f = touchstone(k); saveText(f.name, f.text, msg); });
+      if (cp) cp.addEventListener('click', () => { const f = touchstone(k);
+        try { navigator.clipboard.writeText(f.text).then(() => { msg.textContent = `Copied. Paste into a text file and save it as ${f.name}.`; }, () => { msg.textContent = 'Copy blocked here. Use Download on the GitHub site.'; }); }
+        catch (e) { msg.textContent = 'Copy blocked here. Use Download on the GitHub site.'; } });
+    });
     const sa = $('showall'); if (sa) sa.addEventListener('change', e => { showAll = e.target.checked; render(); });
     sheet.querySelectorAll('.tabs button').forEach(bt => bt.addEventListener('click', () => {
       tab = bt.id.slice(4);
@@ -3076,7 +3120,7 @@ ${diag}
   if (!applyLink(location.hash.slice(1))) loadForm();
   syncForm(); writeHash(); compute();
   window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (h !== linkCode() && applyLink(h)) { syncForm(); saveForm(); compute(); } });
-  window.__rf = { get st() { return st; }, compute, qucsSch: k => qucsSch(k) };
+  window.__rf = { get st() { return st; }, compute, qucsSch: k => qucsSch(k), touchstone: k => touchstone(k) };
 })();
 
 </script>
