@@ -12,7 +12,7 @@ Useful if you are looking for a: Wilkinson power divider / power splitter calcul
 
 | Circuit | Built with |
 |---|---|
-| Wilkinson power divider, 1, 2 or 3 sections | L and C parts, microstrip, stripline |
+| Wilkinson power divider, 2 to 8 outputs (star or tree), 1, 2 or 3 sections, equal or unequal split | L and C parts, microstrip, stripline |
 | Branch-line 90° hybrid, 1, 2 or 3 sections (2, 3 or 4 branches) | L and C parts, microstrip, stripline |
 | Rat-race 180° hybrid | L and C parts, microstrip, stripline |
 | Coupled-line 90° coupler, any coupling (1–30 dB), 1 section or 2–3 sections in tandem | microstrip, stripline |
