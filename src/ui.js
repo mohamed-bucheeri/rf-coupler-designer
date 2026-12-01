@@ -426,7 +426,53 @@ ${diag}
 </Paintings>
 ` };
   }
-  function saveText(name, text, msgEl) {
+  // ---- saving files ----
+  // On GitHub Pages (a normal browser tab) a plain download link works.
+  // Inside the Claude viewer pages may not download directly: files go through the viewer's
+  // "downloads" capability, which only accepts some extensions. Anything else (.sch, .s3p, .dxf,
+  // .kicad_mod …) is wrapped in a .zip, so unzipping gives the exact file with its real name.
+  const DL_OK = /\.(txt|json|md|csv|html|svg|pdf|zip)$/i;
+  const dlP = (window.claude && typeof window.claude.use === 'function') ? window.claude.use('downloads').catch(() => null) : null;
+  const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+  function crc32(b) { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+  // one file, stored (no compression): local header + data + central directory + end record
+  function zipOne(name, text) {
+    const enc = new TextEncoder(), nm = enc.encode(name), data = enc.encode(text), crc = crc32(data), d = new Date();
+    const time = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1);
+    const date = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+    const out = new Uint8Array(30 + nm.length + data.length + 46 + nm.length + 22), v = new DataView(out.buffer);
+    let p = 0;
+    const w32 = x => { v.setUint32(p, x, true); p += 4; }, w16 = x => { v.setUint16(p, x, true); p += 2; };
+    w32(0x04034b50); w16(20); w16(0x0800); w16(0); w16(time); w16(date); w32(crc); w32(data.length); w32(data.length); w16(nm.length); w16(0);
+    out.set(nm, p); p += nm.length; out.set(data, p); p += data.length;
+    const cd = p;
+    w32(0x02014b50); w16(20); w16(20); w16(0x0800); w16(0); w16(time); w16(date); w32(crc); w32(data.length); w32(data.length); w16(nm.length); w16(0); w16(0); w16(0); w16(0); w32(0); w32(0);
+    out.set(nm, p); p += nm.length;
+    const cdLen = p - cd;
+    w32(0x06054b50); w16(0); w16(0); w16(1); w16(1); w32(cdLen); w32(cd); w16(0);
+    return out;
+  }
+  async function saveText(name, text, msgEl) {
+    const dl = dlP ? await dlP : null;
+    if (dlP) {
+      // inside the Claude viewer
+      if (!dl) { msgEl.textContent = `Downloads are not available in this view. Use Copy and paste it into a new file named ${name}, or open the GitHub Pages version.`; return; }
+      const direct = DL_OK.test(name);
+      const file = direct ? { filename: name, data: text } : { filename: name + '.zip', data: zipOne(name, text) };
+      msgEl.textContent = 'Saving…';
+      try {
+        await dl.save(file);
+        msgEl.textContent = direct ? `Saved ${name}.` : `Saved ${file.filename}. Unzip it to get ${name} (this viewer only saves some file types, so it comes inside a zip).`;
+      } catch (e) {
+        const c = e && e.code;
+        msgEl.textContent = c === 'declined' ? 'Save cancelled.'
+          : c === 'rate_limited' ? 'Another save is still open. Finish it, then try again.'
+          : c === 'host_unavailable' ? `This app can't save files. Open the page in a browser, or use Copy and paste it into a new file named ${name}.`
+          : `Couldn't save here (${c || 'error'}). Use Copy and paste it into a new file named ${name}.`;
+      }
+      return;
+    }
+    // normal browser tab (GitHub Pages, or the file opened locally)
     let ok = false;
     try {
       const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' })); a.download = name;
@@ -434,7 +480,6 @@ ${diag}
     } catch (e) { ok = false; }
     msgEl.textContent = ok ? `Saved ${name}. If nothing downloaded, use Copy and paste it into a new file named ${name}.` : 'Download blocked here. Use Copy.';
   }
-
 
   /* ---------- Touchstone export of the simulated S-parameters ---------- */
   // Touchstone 1.1: '# Hz S RI R z0', frequencies rising, at most 4 pairs per data line.
@@ -1667,5 +1712,5 @@ ${diag}
   if (!applyLink(location.hash.slice(1))) loadForm();
   syncForm(); writeHash(); compute();
   window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (h !== linkCode() && applyLink(h)) { syncForm(); saveForm(); compute(); } });
-  window.__rf = { get st() { return st; }, compute, qucsSch: k => qucsSch(k), touchstone: k => touchstone(k), mergePairs: () => mergePairs(), layoutDxf: () => layoutDxf(), layoutKicad: () => layoutKicad(), layoutEasyeda: () => layoutEasyeda() };
+  window.__rf = { get st() { return st; }, compute, qucsSch: k => qucsSch(k), touchstone: k => touchstone(k), mergePairs: () => mergePairs(), layoutDxf: () => layoutDxf(), layoutKicad: () => layoutKicad(), layoutEasyeda: () => layoutEasyeda(), zipOne, saveText };
 })();
