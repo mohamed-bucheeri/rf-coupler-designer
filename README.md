@@ -23,7 +23,7 @@ For each design it shows:
 - **S-parameter curves** across the band, with the textbook-formula design as a dashed overlay.
 - **Tolerance check:** 200 simulated builds with parts picked at random inside their tolerances.
 - **Warnings** such as a lumped low-pass cutoff inside your band, tracks too narrow to make, or lines too long for a board.
-- **Take the copper to your PCB tool:** export the board layout as DXF (R12, mm; COPPER, RESISTORS, JUMPER and NOTES layers) for EasyEDA, Altium or KiCad, or as a KiCad footprint (.kicad_mod) with filled copper, a pad per port, a net tie and the resistor sites marked.
+- **Take the copper to your PCB tool:** export the board layout for EasyEDA (Standard JSON with the copper as solid filled regions on the top layer), as DXF (R12, mm; COPPER, RESISTORS, JUMPER and NOTES layers) for EasyEDA, Altium or KiCad, or as a KiCad footprint (.kicad_mod) with filled copper, a pad per port, a net tie and the resistor sites marked.
 - **Only have a 2-port VNA?** A planner lists every port pair to measure (which VNA port goes where, which ports get a 50 Ω load), takes one .s2p per pair (reversed cables allowed, grids interpolated), merges them into the full N-port and compares it with the design.
 - **Save the simulated results:** Touchstone 1.1 (.s2p to .s9p) of the board or ideal response, 401 points, with the port map in the header.
 - **Start from an example:** one-click ready-made designs (10–30 MHz L-C Wilkinson, 2.5 GHz 3-section branch-line, 675 MHz rat-race, 2.4 GHz 4-way tree, 3 dB unequal Wilkinson), all meeting a 15 dB target.

@@ -781,6 +781,33 @@ ${diag}
     g(0, 'ENDSEC'); g(0, 'EOF');
     return { name: slugOf() + '_layout.dxf', text: o.join('\n') + '\n' };
   }
+
+  // EasyEDA (Standard format, also imported by EasyEDA Pro). DXF only comes into EasyEDA as outline lines,
+  // so the copper goes in as SOLIDREGION shapes: filled copper on TopLayer (id 1). Units are 10 mil (0.254 mm), y down.
+  function layoutEasyeda() {
+    const S = layoutShapes(), [x0, y0, x1, y1] = S.box, U = 0.254, OX = 4000, OY = 3000;
+    const p2 = p => `${((p[0] - x0) / U + OX).toFixed(3)} ${((p[1] - y0) / U + OY).toFixed(3)}`;
+    let id = 0; const gid = () => 'gge' + (++id), shape = [];
+    S.copper.forEach(c => shape.push(`SOLIDREGION~1~~${c.pts.map(p2).join(' ')}~solid~${gid()}~~~~0`));
+    // resistor sites and the star's jumper as thin lines on the Document layer (12): a guide, not copper
+    const doc = pts => shape.push(`TRACK~0.6~12~~${pts.map(p2).join(' ')}~${gid()}~0`);
+    S.sites.forEach(r => doc(r.pts.concat([r.pts[0]])));
+    S.jumpers.forEach(j => doc(j));
+    // a small cross on the Document layer at each port
+    S.ports.forEach(p => { const a = 0.6; doc([[p.x - a, p.y], [p.x + a, p.y]]); doc([[p.x, p.y - a], [p.x, p.y + a]]); });
+    const layers = ['1~TopLayer~#FF0000~true~true~true~', '2~BottomLayer~#0000FF~true~false~true~', '3~TopSilkLayer~#FFCC00~true~false~true~', '4~BottomSilkLayer~#66CC33~true~false~true~',
+      '5~TopPasteMaskLayer~#808080~true~false~true~', '6~BottomPasteMaskLayer~#800000~true~false~true~', '7~TopSolderMaskLayer~#800080~true~false~true~0.3', '8~BottomSolderMaskLayer~#AA00FF~true~false~true~0.3',
+      '9~Ratlines~#6464FF~true~false~true~', '10~BoardOutLine~#FF00FF~true~false~true~', '11~Multi-Layer~#C0C0C0~true~false~true~', '12~Document~#FFFFFF~true~false~true~',
+      '13~TopAssembly~#33CC99~false~false~false~', '14~BottomAssembly~#5555FF~false~false~false~', '15~Mechanical~#F022F0~false~false~false~'];
+    const W = (x1 - x0) / U, H = (y1 - y0) / U;
+    const docObj = {
+      head: { docType: '3', editorVersion: '6.5.40', newgId: true, c_para: {}, x: String(OX), y: String(OY), hasIdFlag: true, importFlag: 0, transformList: '' },
+      canvas: `CA~1000~1000~#000000~yes~#FFFFFF~10~1000~1000~line~0.5~mm~1~45~visible~0.5~${OX}~${OY}~0~yes`,
+      shape, layers, objects: [], BBox: { x: OX, y: OY, width: +W.toFixed(3), height: +H.toFixed(3) },
+      preference: { hideFootprints: '', hideNets: '' }, DRCRULE: {}, netColors: {}
+    };
+    return { name: slugOf() + '_easyeda.json', text: JSON.stringify(docObj) };
+  }
   // KiCad footprint (format 20221018, opens in KiCad 7, 8 and 9). Copper as filled polygons on F.Cu,
   // one pad per port, and a net tie over those pads so the copper may join them.
   function layoutKicad() {
@@ -1369,8 +1396,8 @@ ${diag}
       <div class="board">${L.svg}</div>
       <p class="note">A preview, not a finished layout: folds are drawn square, ${d.circuit === 'wilkinson' ? 'resistors are 0603 chips, ' : ''}and junction and bend effects are not corrected. Mitre the corners and check the layout in an EM simulator before ordering.${st.layoutNote ? ' ' + st.layoutNote : ''}</p>
       <div class="noprint" style="margin-top:12px"><b style="font-size:14px">Take the copper to your PCB tool</b>
-        <p class="sub" style="margin:4px 0 8px">Exactly the copper drawn above, in millimetres${cfg.tech === 'sl' ? ' (it belongs on the inner layer)' : ''}. DXF works in EasyEDA, Altium, KiCad and most CAD tools: import the COPPER layer onto top copper, and use RESISTORS as a guide for where the chips go. The KiCad footprint has the copper, a pad at each port and the resistor sites marked, ready to drop onto a board.</p>
-        <div class="row"><button type="button" class="btn" id="lx-dxf">Download DXF</button><button type="button" class="btn" id="lc-dxf">Copy</button><button type="button" class="btn" id="lx-kicad">Download KiCad footprint (.kicad_mod)</button><button type="button" class="btn" id="lc-kicad">Copy</button></div>
+        <p class="sub" style="margin:4px 0 8px">Exactly the copper drawn above, in millimetres${cfg.tech === 'sl' ? ' (it belongs on the inner layer)' : ''}. For EasyEDA use the EasyEDA file: the copper comes in as solid filled regions on the top layer (a DXF only comes into EasyEDA as outlines). DXF is for Altium, KiCad and other CAD tools: import the COPPER layer onto top copper, and use RESISTORS as a guide for where the chips go. The KiCad footprint has the copper, a pad at each port and the resistor sites marked, ready to drop onto a board.</p>
+        <div class="row"><button type="button" class="btn" id="lx-easyeda">Download EasyEDA (.json)</button><button type="button" class="btn" id="lc-easyeda">Copy</button><button type="button" class="btn" id="lx-dxf">Download DXF</button><button type="button" class="btn" id="lc-dxf">Copy</button><button type="button" class="btn" id="lx-kicad">Download KiCad footprint (.kicad_mod)</button><button type="button" class="btn" id="lc-kicad">Copy</button></div>
         <p class="hint" id="lx-msg" aria-live="polite" style="margin-top:6px"></p></div></div>`; })()}
     <div class="blk"><h3><span class="grow">${d.lumped ? 'Parts to buy' : 'Track sizes'}</span>${d.lumped ? `<label class="check"><input type="checkbox" id="showall" ${showAll ? 'checked' : ''}><span>Compare with formula values</span></label>` : ''}</h3>${partsTable()}</div>
     <div class="blk noprint"><h3>Open it in Qucs-S</h3>
@@ -1512,7 +1539,7 @@ ${diag}
         try { navigator.clipboard.writeText(f.text).then(() => { msg.textContent = `Copied. Paste into a text file and save it as ${f.name}.`; }, () => { msg.textContent = 'Copy blocked here. Use Download on the GitHub site.'; }); }
         catch (e) { msg.textContent = 'Copy blocked here. Use Download on the GitHub site.'; } });
     });
-    [['dxf', layoutDxf], ['kicad', layoutKicad]].forEach(([k, fn]) => {
+    [['easyeda', layoutEasyeda], ['dxf', layoutDxf], ['kicad', layoutKicad]].forEach(([k, fn]) => {
       const dl = $('lx-' + k), cp = $('lc-' + k), msg = $('lx-msg');
       if (dl) dl.addEventListener('click', () => { const f = fn(); saveText(f.name, f.text, msg); });
       if (cp) cp.addEventListener('click', () => { const f = fn();
@@ -1556,5 +1583,5 @@ ${diag}
   if (!applyLink(location.hash.slice(1))) loadForm();
   syncForm(); writeHash(); compute();
   window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (h !== linkCode() && applyLink(h)) { syncForm(); saveForm(); compute(); } });
-  window.__rf = { get st() { return st; }, compute, qucsSch: k => qucsSch(k), touchstone: k => touchstone(k), mergePairs: () => mergePairs(), layoutDxf: () => layoutDxf(), layoutKicad: () => layoutKicad() };
+  window.__rf = { get st() { return st; }, compute, qucsSch: k => qucsSch(k), touchstone: k => touchstone(k), mergePairs: () => mergePairs(), layoutDxf: () => layoutDxf(), layoutKicad: () => layoutKicad(), layoutEasyeda: () => layoutEasyeda() };
 })();
