@@ -27,8 +27,21 @@
   const val = id => parseFloat($(id).value);
   const PRESETS = { 'fr4-16': [4.4, 0.02, 1.6, 0.035], 'fr4-08': [4.4, 0.02, 0.8, 0.035], jlc4: [4.4, 0.02, 0.2104, 0.035], ro4350: [3.66, 0.0037, 0.508, 0.035] };
   const nways = () => radio('circuit') === 'wilkinson' ? +$('ways').value || 2 : 2;
+  // coupled-line coupler: the coupling (dB) sets the expected through-minus-coupled level, used like a power split
+  const coupSplit = C => { const K = Math.pow(10, -C / 20); return 20 * Math.log10(Math.sqrt(1 - K * K) / K); };
   function readCfg() {
     const mult = { kHz: 1e3, MHz: 1e6, GHz: 1e9 }[$('funit').value];
+    if (radio('circuit') === 'coupled') {
+      const C = val('coup'), sp = isFinite(C) && C > 0 ? coupSplit(C) : 0;
+      return {
+        circuit: 'coupled', tech: radio('tech'), f1: val('f1') * mult, f2: val('f2') * mult, z0: val('z0'), coup: C,
+        sections: +radio('sections'), cells: 1, optimise: false, split: 0, ways: 2, topo: 'star', jx: $('jx').value || 'c',
+        spec: { rl: val('spec'), imb: val('imbT') > 0 ? val('imbT') : 1, ph: 5, split: sp },
+        sub: { er: val('er'), tand: val('tand'), h: val('h'), b: val('b'), t: val('t'), wmin: val('wmin') },
+        parts: { lcSeries: $('lcSeries').value, rSeries: $('rSeries').value, qL: val('qL'), qC: val('qC') },
+        tol: { L: val('tolL') / 100, C: val('tolC') / 100, R: val('tolR') / 100, er: val('tolEr'), w: val('tolW') / 100 }
+      };
+    }
     return {
       circuit: radio('circuit'), tech: radio('tech'), f1: val('f1') * mult, f2: val('f2') * mult, z0: val('z0'),
       sections: ((nways() > 2 ? 0 : val('split') || 0) !== 0 && radio('circuit') !== 'ratrace') || (nways() > 2 && radio('topo') === 'star') ? 1 : +radio('sections'), cells: +radio('cells'), optimise: $('opt').checked,
@@ -41,6 +54,10 @@
   }
   function problem(c) {
     const pos = v => isFinite(v) && v > 0;
+    if (c.circuit === 'coupled') {
+      if (c.tech === 'lumped') return 'A coupled-line coupler is made of two tracks running side by side, so it needs a board. Choose Microstrip or Stripline under “Build it with”.';
+      if (!(c.coup >= 1 && c.coup <= 30)) return 'Enter a coupling between 1 and 30 dB. 3 dB is an equal split (a 90° hybrid); 10 or 20 dB are common for sampling a signal.';
+    }
     if (!isFinite(c.split) || Math.abs(c.split) > 10) return 'Enter a power split between −10 and 10 dB. Beyond that the line impedances cannot be built.';
     if (!pos(c.f1) || !pos(c.f2)) return 'Enter both ends of the frequency band as positive numbers.';
     if (c.f2 <= c.f1) return 'The band must end at a higher frequency than it starts. Swap the two values.';
@@ -56,10 +73,25 @@
     return null;
   }
   function syncForm() {
-    const circuit = radio('circuit'), tech = radio('tech'), lumped = tech === 'lumped';
+    const circuit = radio('circuit');
+    // a coupled-line coupler cannot be made from L and C parts: move to microstrip once, and keep the L-C choice off
+    const cl = circuit === 'coupled', lt = $('t-l');
+    if (cl && lt.checked) $('t-ms').checked = true;
+    lt.disabled = cl; lt.parentElement.style.opacity = cl ? .45 : ''; lt.parentElement.title = cl ? 'A coupled-line coupler needs a board' : '';
+    const tech = radio('tech'), lumped = tech === 'lumped';
+    $('row-coup').hidden = !cl;
     $('row-sections').hidden = circuit === 'ratrace';
     const W = nways(), star = radio('topo') === 'star';
-    $('row-ways').hidden = circuit !== 'wilkinson'; $('topo-seg').hidden = W < 3; $('row-split').hidden = W > 2;
+    $('row-ways').hidden = circuit !== 'wilkinson'; $('topo-seg').hidden = W < 3; $('row-split').hidden = W > 2 || cl;
+    if (cl) {
+      const C = parseFloat($('coup').value), N = +radio('sections'), ok = C >= 1 && C <= 30;
+      const K = Math.pow(10, -(ok ? C : 3) / 20), k = Math.sin(Math.asin(K) / N), kd = -20 * Math.log10(k);
+      const pc = K * K, pt = 1 - pc, row = (n, p) => `<span class="sp-row"><span>${n}</span><b>${(10 * Math.log10(p)).toFixed(2).replace('-', '−')} dB</b><span class="sp-bar"><i style="width:${(100 * p).toFixed(1)}%"></i></span><span>${Math.round(100 * p)}%</span></span>`;
+      $('coup-hint').innerHTML = `How much of the input goes to the <b>coupled</b> port. <b>3 dB = equal split</b> (a 90° hybrid); 10 or 20 dB takes a small sample.`
+        + (ok ? `<span class="sp-box">${row('Through', pt)}${row('Coupled', pc)}</span>` : '')
+        + (ok && N > 1 ? `With ${N} sections in tandem each one only needs <b>${kd.toFixed(2).replace('-', '−')} dB</b> (looser, so a wider gap you can actually etch).` : '');
+      $('sec-hint').innerHTML = '<b>Sections in tandem.</b> 1 = a single quarter-wave pair (fine for 6 dB and weaker). 2 = the classic tandem: two 8.34 dB sections make 3 dB. 3 = looser sections and a wider band, joined with crossovers (0 Ω jumpers).';
+    }
     $('ways-hint').innerHTML = W < 3 ? 'For 3 to 8 outputs, pick a number here.'
       : star ? `<b>Star:</b> Wilkinson’s original. ${W} quarter-wave arms of Z₀·√${W}, and every output tied to one shared centre point by a resistor of Z₀. Simple, but for 3+ outputs the resistors cannot be laid flat on a PCB without a jumper.`
       : `<b>Tree:</b> 2-way Wilkinsons feeding 2-way Wilkinsons. ${W & (W - 1) ? 'An odd split uses an unequal stage, and short paths get a phase-matching line so all outputs stay in phase. ' : ''}Lies flat on a PCB, which is why real boards use it.`;
@@ -72,10 +104,11 @@
         + `<span class="sp-box">${row(nm[0], p1)}${row(nm[1], p2)}</span>`
         + (v === 0 ? 'Type a positive number to give ' + nm[0] + ' more power, or a negative number to give ' + nm[1] + ' more.' : `${v > 0 ? nm[0] : nm[1]} gets ${num(Math.abs(v))} dB more. ${v > 0 ? 'A negative value would favour ' + nm[1] : 'A positive value would favour ' + nm[0]} instead.`);
     }
-    const lock = uneq || (W > 2 && star);
+    const lock = !cl && (uneq || (W > 2 && star));
     document.querySelectorAll('input[name=sections]').forEach(e => { e.disabled = lock; });
     $('row-sections').style.opacity = lock ? .55 : '';
     $('grp-lumped').hidden = !lumped; $('grp-board').hidden = lumped; $('lab-jx').hidden = radio('tech') !== 'ms';
+    if (cl) { $('lab-h').hidden = tech !== 'ms'; $('lab-b').hidden = tech !== 'sl'; $('row-preset').hidden = tech !== 'ms'; document.querySelectorAll('[data-l]').forEach(e => e.hidden = true); document.querySelectorAll('[data-d]').forEach(e => e.hidden = false); return; }
     if (W > 2 && star) { $('sec-hint').textContent = 'The star uses one section in this version. For a wider band, use the tree with 2 or 3 sections.'; return; }
     if (W > 2) { $('sec-hint').textContent = 'Sections of each equal 2-way stage. Uneven stages (for odd numbers of outputs) use one section.'; return; }
     if (uneq && circuit !== 'ratrace') { $('sec-hint').textContent = 'An unequal split uses one section in this version.'; return; }
@@ -108,7 +141,7 @@
   /* ---------- shareable links: the whole form in the address (#d-...) ---------- */
   // Fixed order. Radios by name, the rest by id. Only letters, digits and hyphens, so the link
   // survives everywhere (dots become "p": 2.5 -> 2p5).
-  const LINK = ['r:circuit', 'r:tech', 'r:sections', 'r:cells', 'opt', 'f1', 'f2', 'funit', 'z0', 'spec', 'preset', 'er', 'tand', 'h', 'b', 't', 'wmin', 'lcSeries', 'rSeries', 'qL', 'qC', 'tolL', 'tolC', 'tolR', 'tolEr', 'tolW', 'split', 'ways', 'r:topo', 'jx'];
+  const LINK = ['r:circuit', 'r:tech', 'r:sections', 'r:cells', 'opt', 'f1', 'f2', 'funit', 'z0', 'spec', 'preset', 'er', 'tand', 'h', 'b', 't', 'wmin', 'lcSeries', 'rSeries', 'qL', 'qC', 'tolL', 'tolC', 'tolR', 'tolEr', 'tolW', 'split', 'ways', 'r:topo', 'jx', 'coup', 'imbT'];
   const SITE = 'https://mohamed-bucheeri.github.io/rf-coupler-designer/';
   const PRE = { 'fr4-16': 'a', 'fr4-08': 'b', jlc4: 'c', ro4350: 'd', custom: 'e' };
   const enc = v => String(v).trim().replace(/^-/, 'm').replace(/\./g, 'p').replace(/[^A-Za-z0-9]/g, '');
@@ -272,12 +305,46 @@
     return { extra, parts, usedAt };
   }
 
+  // coupled-line coupler: sections in a row, MCOUPLED (board) or CTLIN (ideal). Pins: 1 top-left, 2 top-right,
+  // 3 bottom-right, 4 bottom-left, so line A is 1→2 and line B runs 4→3 (our a1, a2, b2, b1).
+  function qucsCoupled(kind) {
+    const { d, cfg } = st, f0 = d.f0, C0 = RF.C0, board = kind === 'board' && cfg.tech === 'ms';
+    const net = kind === 'board' ? d.build(st.use, { real: true, phys: st.phys }) : d.build(st.use);
+    const q = v => parseFloat(v.toPrecision(6)), N = d.N, ph = st.phys[d.params.findIndex(p => p.kind === 'K')];
+    const slb = kind === 'board' && cfg.tech === 'sl' && ph.ok;   // stripline board: CTLIN with the real mode impedances, εr and loss
+    const dy = board ? 30 : 10, cy = 320, X = k => 320 + k * 320, yP = cy + dy + 200, comps = [], wl = [], pts = [];
+    const W = (pa, label) => { for (let i = 1; i < pa.length; i++) wl.push(`  <${pa[i - 1][0]} ${pa[i - 1][1]} ${pa[i][0]} ${pa[i][1]} "${i === pa.length - 1 && label ? label : ''}" ${i === pa.length - 1 && label ? `${Math.min(pa[i - 1][0], pa[i][0]) + 4} ${Math.min(pa[i - 1][1], pa[i][1]) - 24} 0` : '0 0 0'} "">`); pa.forEach(p => pts.push(p)); };
+    const pins = k => ({ a1: [X(k) - 30, cy - dy], a2: [X(k) + 30, cy - dy], b2: [X(k) + 30, cy + dy], b1: [X(k) - 30, cy + dy] });
+    const len = board ? ph.len * 1e3 : C0 / f0 / 4 * 1e3, k0 = st.use[d.params.findIndex(p => p.kind === 'K')];
+    const Ze = cfg.z0 * Math.sqrt((1 + k0) / (1 - k0)), Zo = cfg.z0 * Math.sqrt((1 - k0) / (1 + k0));
+    for (let k = 0; k < N; k++) {
+      comps.push(board ? `  <MCOUPLED MS${k + 1} 1 ${X(k)} ${cy} -40 40 0 0 "Subst1" 1 "${q(ph.W)} mm" 1 "${q(len)} mm" 1 "${q(ph.S)} mm" 1 "Kirschning" 0 "Kirschning" 0 "26.85" 0 "DC" 0>`
+        : slb ? `  <CTLIN Line${k + 1} 1 ${X(k)} ${cy} -40 24 0 0 "${q(ph.Zeb)} Ohm" 1 "${q(ph.Zob)} Ohm" 1 "${q(ph.len * 1e3)} mm" 1 "${cfg.sub.er}" 1 "${cfg.sub.er}" 1 "${q(8.686 * ph.aE)} dB" 1 "${q(8.686 * ph.aO)} dB" 1 "26.85" 0>`
+        : `  <CTLIN Line${k + 1} 1 ${X(k)} ${cy} -40 24 0 0 "${q(Ze)} Ohm" 1 "${q(Zo)} Ohm" 1 "${q(len)} mm" 1 "1" 0 "1" 0 "0 dB" 0 "0 dB" 0 "26.85" 0>`);
+      const P = pins(k);
+      if (k < N - 1) {
+        const Q = pins(k + 1), yl = cy + dy + (k % 2 ? 110 : 60);
+        W([P.a2, Q.a1]);
+        W([P.b1, [P.b1[0] - 30, P.b1[1]], [P.b1[0] - 30, yl], [Q.b2[0] + 30, yl], [Q.b2[0] + 30, Q.b2[1]], Q.b2]);
+      }
+    }
+    // ports: a wire out, the Pac hanging below its end, ground under it
+    const port = (i, path) => { const Q = path[path.length - 1]; W(path, ['IN', 'THROUGH', 'COUPLED', 'ISOLATED'][i]);
+      comps.push(`  <Pac P${i + 1} 1 ${Q[0]} ${Q[1] + 30} 18 -26 0 1 "${i + 1}" 1 "${q(cfg.z0)} Ohm" 1 "0 dBm" 0 "1 MHz" 0 "26.85" 0 "true" 0 "false" 0>`, `  <GND * 1 ${Q[0]} ${Q[1] + 60} 0 0 0 0>`); pts.push([Q[0], Q[1] + 60]); };
+    const F = pins(0), L = pins(N - 1), yT = cy - dy - 110;
+    port(0, [F.a1, [F.a1[0], yT], [F.a1[0] - 90, yT]]);
+    port(1, [L.a2, [L.a2[0], yT], [L.a2[0] + 90, yT]]);
+    if (N === 1) { port(2, [F.b1, [F.b1[0], yP], [F.b1[0] - 90, yP]]); port(3, [F.b2, [F.b2[0], yP], [F.b2[0] + 90, yP]]); }
+    else { port(2, [L.b1, [L.b1[0], yP], [L.b1[0] - 90, yP]]); port(3, [F.b2, [F.b2[0], yP], [F.b2[0] + 90, yP]]); }
+    return qucsTail(kind, net, comps, wl, pts, yP + 60);
+  }
   function qucsSch(kind) {
+    if (st.d.circuit === 'coupled') return qucsCoupled(kind);
     const { d, cfg } = st, f0 = d.f0, C0 = RF.C0, board = kind === 'board';
     const net = board ? d.build(st.use, { real: true, phys: st.phys }) : d.build(st.use);
     const q = v => parseFloat(v.toPrecision(6)), r10 = v => Math.round(v / 10) * 10;
     const unit = (v, k) => k === 'L' ? (v < 1e-6 ? q(v * 1e9) + ' nH' : q(v * 1e6) + ' uH') : k === 'C' ? (v < 1e-9 ? q(v * 1e12) + ' pF' : q(v * 1e9) + ' nF') : q(v) + ' Ohm';
-    const portNames = d.ways > 2 ? ['IN'].concat(Array.from({ length: d.ways }, (_, j) => 'OUT' + (j + 1))) : d.circuit === 'wilkinson' ? ['IN', 'OUT1', 'OUT2'] : d.circuit === 'branchline' ? ['IN', 'THROUGH', 'COUPLED', 'ISOLATED'] : ['SUM', 'OUT_A', 'OUT_B', 'DIFF'];
+    const portNames = d.ways > 2 ? ['IN'].concat(Array.from({ length: d.ways }, (_, j) => 'OUT' + (j + 1))) : d.circuit === 'wilkinson' ? ['IN', 'OUT1', 'OUT2'] : (d.circuit === 'branchline' || d.circuit === 'coupled') ? ['IN', 'THROUGH', 'COUPLED', 'ISOLATED'] : ['SUM', 'OUT_A', 'OUT_B', 'DIFF'];
     const series = net.els.filter(e => e.a && e.b), shunts = net.els.filter(e => e.t !== 'NP' && (!e.a || !e.b));
     const pos = {}, portDir = {}, shuntPref = {}, m = d.m || 1;
     let loopEl = null, loopY = 0;
@@ -378,8 +445,15 @@
       wire(P, near); gnd(far, dir === 'U' ? 2 : 0);
     });
     splitWires(wl).forEach(w => wires.push(`  <${w.a[0]} ${w.a[1]} ${w.b[0]} ${w.b[1]} "${w.label || ''}" ${w.label ? `${Math.min(w.a[0], w.b[0]) + 4} ${Math.min(w.a[1], w.b[1]) - 24} 0` : '0 0 0'} "">`));
+    return qucsTail(kind, net, comps, wires, Object.values(pos), loopY);
+  }
+
+  // shared end of every Qucs-S file: sweep, substrate, equations, plots and the file text
+  function qucsTail(kind, net, comps, wires, pts, loopY) {
+    const { d, cfg } = st, f0 = d.f0, C0 = RF.C0, board = kind === 'board';
+    const q = v => parseFloat(v.toPrecision(6)), r10 = v => Math.round(v / 10) * 10;
     // 7. simulation, equations and plots below the circuit
-    const ys = Object.values(pos).map(p => p[1]), xs = Object.values(pos).map(p => p[0]);
+    const ys = pts.map(p => p[1]), xs = pts.map(p => p[0]);
     const yb = r10(Math.max(...ys, loopY) + 220), xr = Math.max(...xs) + 200;
     const fa = st.freqs[0], fb = st.freqs[st.freqs.length - 1], fq = v => v >= 1e9 ? q(v / 1e9) + ' GHz' : v >= 1e6 ? q(v / 1e6) + ' MHz' : q(v / 1e3) + ' kHz';
     comps.push(`  <.SP SP1 1 200 ${yb} 0 54 0 0 "lin" 1 "${fq(fa)}" 1 "${fq(fb)}" 1 "301" 1 "no" 0 "1" 0 "2" 0 "no" 0 "no" 0>`);
@@ -422,10 +496,11 @@ ${wires.join('\n')}
 ${diag}
 </Diagrams>
 <Paintings>
-  <Text 200 60 12 #000000 0 "${title()}, ${band(cfg)}. Made with RF Coupler Designer. ${board ? 'Microstrip lines on your substrate; T-junctions are not included.' : 'Ideal lines: TLIN length is in air, so a quarter-wave at f0 is ' + q(C0 / f0 / 4 * 1e3) + ' mm.'} Press F2 to simulate.">
+  <Text 200 60 12 #000000 0 "${title()}, ${band(cfg)}. Made with RF Coupler Designer. ${d.circuit === 'coupled' ? (kind === 'board' && cfg.tech === 'sl' ? `Coupled stripline as CTLIN with its even/odd impedances, εr and loss at f0${d.N > 1 ? '; crossover jumpers and bends are not included' : ''}.` : board ? `Coupled microstrip (MCOUPLED) on your substrate${d.N > 1 ? '; crossover jumpers and bends are not included' : ''}.` : 'Ideal coupled lines: CTLIN length is in air, so a quarter-wave at f0 is ' + q(C0 / f0 / 4 * 1e3) + ' mm.') : board ? `Microstrip lines on your substrate${cfg.jx !== 'o' && d.jspec ? ', with the T-junctions as MTEE parts' : '; T-junctions are not included'}.` : 'Ideal lines: TLIN length is in air, so a quarter-wave at f0 is ' + q(C0 / f0 / 4 * 1e3) + ' mm.'} Press F2 to simulate.">
 </Paintings>
 ` };
   }
+
   // ---- saving files ----
   // On GitHub Pages (a normal browser tab) a plain download link works.
   // Inside the Claude viewer pages may not download directly: files go through the viewer's
@@ -1110,6 +1185,27 @@ ${diag}
       }
       s.port(X(0), y1, LT, '1 Input'); s.port(X(N), y1, RT, '2 Through'); s.port(X(N), y2, RT, '3 Coupled'); s.port(X(0), y2, LT, '4 Isolated');
       s.ext(0, y2 + (lum ? 62 : 24));
+    } else if (d.circuit === 'coupled') {
+      // each section: line A on top, line B just under it. Tandem joins: A runs straight on to the next section;
+      // B's left end (coupled) loops underneath to the next section's right end (its isolated side).
+      const N = d.N, SW = 150, G = N > 1 ? 120 : 0, x0 = 150, yA = 70, yB = 96, X = k => x0 + k * (SW + G), yP = yB + 92;
+      for (let k = 0; k < N; k++) {
+        s.comp(X(k), yA, X(k) + SW, yA, 'tl', ''); s.comp(X(k), yB, X(k) + SW, yB, 'tl', '');
+        s.text(X(k) + SW / 2, yA - 16, N > 1 ? `CL1 (${k + 1})` : 'CL1');
+        if (k < N - 1) {
+          s.wire([X(k) + SW, yA], [X(k + 1), yA]);
+          const yl = yB + (k % 2 ? 66 : 40);
+          s.wire([X(k), yB], [X(k) - 18, yB], [X(k) - 18, yl], [X(k + 1) + SW + 18, yl], [X(k + 1) + SW + 18, yB], [X(k + 1) + SW, yB]);
+        }
+      }
+      s.port(X(0), yA, LT, '1 Input'); s.port(X(N - 1) + SW, yA, RT, '2 Through');
+      if (N === 1) { s.port(X(0), yB, LT, '3 Coupled'); s.port(X(0) + SW, yB, RT, '4 Isolated'); s.ext(0, yB + 30); }
+      else {
+        s.wire([X(0) + SW, yB], [X(0) + SW + 30, yB], [X(0) + SW + 30, yP]); s.port(X(0) + SW + 30, yP, DN, '4 Isolated');
+        s.wire([X(N - 1), yB], [X(N - 1) - 30, yB], [X(N - 1) - 30, yP]); s.port(X(N - 1) - 30, yP, DN, '3 Coupled');
+        s.text(x0 - 30, yP + 84, 'Wires that cross without a dot are not joined: on the board each crossing is a 0 Ω jumper (crossover).', 'start', 'q');
+        s.ext(X(N - 1) + SW + 120, yP + 92);
+      }
     } else if (lum) {
       const A = 150 * m, y = 104, xn = [96, 96 + A, 96 + 2 * A, 96 + 3 * A], order = ['2 Output A', '1 Sum Σ', '3 Output B', '4 Diff Δ'];
       for (let a = 0; a < 3; a++) for (let c = 0; c < m; c++) {
@@ -1187,6 +1283,7 @@ ${diag}
       phys = {}; const sub = cfg.sub;
       d.params.forEach((p, i) => {
         if (p.kind === 'R') { vals[i] *= 1 + (w.pct[i] || 0) / 100; return; }
+        if (p.kind === 'K') { const o = st.phys[i]; if (o.ok) phys[i] = Object.assign({}, o, { S: o.S * (1 + (w.pct[i] || 0) / 100), len: o.len * (1 + w.all / 100) }); else phys[i] = o; return; }
         if (p.kind !== 'Z') return;
         const o = st.phys[i], W = o.W * (1 + (w.pct[i] || 0) / 100), lamG = o.lamG * (1 + w.all / 100);
         if (!w.pct[i]) { phys[i] = Object.assign({}, o, { lamG }); return; }
@@ -1207,7 +1304,10 @@ ${diag}
       : `A quarter-wave line only does its job at the frequency where it is exactly λ/4 long. Make every line ${pct > 0 ? 'longer' : 'shorter'} by ${Math.abs(pct)}% and that frequency moves about ${(100 * (1 / (1 + pct / 100) - 1)).toFixed(0)}%, so the whole response slides along the axis. The same thing happens when the board's εr is not what you assumed: a higher εr slows the wave, so the same copper is electrically longer.`;
     else {
       const p = d.params[i], role = p.role.toLowerCase();
-      if (p.kind === 'R') t = circ === 'wilkinson'
+      if (p.kind === 'K') {
+        const o = st.phys[i], a = pairK(o.W, o.S), b = pairK(o.W, o.S * (1 + pct / 100));
+        t = `A ${pct > 0 ? 'wider' : 'narrower'} gap lets ${pct > 0 ? 'less' : 'more'} of the field reach the other track, so each section couples ${pct > 0 ? 'less' : 'more'}: k = (Z0e − Z0o)/(Z0e + Z0o) goes from ${num(a.k, 3)} (${(-20 * Math.log10(a.k)).toFixed(2)} dB) to ${num(b.k, 3)} (${(-20 * Math.log10(b.k)).toFixed(2)} dB). ${d.N > 1 ? `With ${d.N} sections in tandem that change adds up, so the split moves a lot: this is why the gap is the number to get right when the board is etched. ` : 'The coupled output follows it directly. '}The match also shifts a little, because √(Z0e·Z0o) moves from ${num(a.Z, 3)} Ω to ${num(b.Z, 3)} Ω.`;
+      } else if (p.kind === 'R') t = circ === 'wilkinson'
         ? `When the outputs carry the same signal, both ends of ${p.des} sit at the same voltage, so no current flows in it. That is why the input match and the loss barely move. It only works when something comes back from one output: it soaks that up so it does not reach the other output. So a wrong value shows up in <b>isolation</b> and <b>output match</b> first.`
         : `This resistor terminates a port. A wrong value reflects part of the power back into the coupler.`;
       else if (p.kind === 'L') t = /shunt/.test(role)
@@ -1235,15 +1335,17 @@ ${diag}
     else if (pct && !what) what += ' In your band nothing gets more than 0.5 dB worse, so this part is forgiving.';
     return `<p>${t}</p>${what ? `<p class="wh-res"><b>What happened:</b>${what}</p>` : ''}`;
   }
+  const pairK = (W, S) => { const m = RF.clModes(st.cfg.tech, st.cfg.sub, W, S, st.d.f0); return { k: (m.Ze - m.Zo) / (m.Ze + m.Zo), Z: Math.sqrt(m.Ze * m.Zo) }; };
   function whatValue(i) {
     const { d } = st, w = st.wi, p = d.params[i], pct = w.pct[i] || 0;
+    if (p.kind === 'K') { const o = st.phys[i]; if (!o.ok) return ''; const S = o.S * (1 + pct / 100), c = pairK(o.W, S); return `${S.toFixed(3)} mm, ${(-20 * Math.log10(c.k)).toFixed(2)} dB each`; }
     if (p.kind === 'Z') { const o = st.phys[i], W = o.W * (1 + pct / 100), sub = st.cfg.sub, an = st.cfg.tech === 'ms' ? RF.msAnalyze(W, sub.h, sub.t, sub.er) : RF.slAnalyze(W, sub.b, sub.t, sub.er); return `${W.toFixed(2)} mm, ${num(pct ? an.z0 : o.Z, 3)} Ω`; }
     return fmtV(p.kind, st.use[i] * (1 + pct / 100) * ((p.kind === 'L' || p.kind === 'C') && d.lumped ? 1 + w.all / 100 : 1));
   }
   function whatPane() {
     const { d } = st, w = st.wi, sl = (id, lab, sub, val, v) => `<div class="wh-row"><label for="wi-${id}"><b>${lab}</b><small>${sub}</small></label><input type="range" id="wi-${id}" data-k="${id}" min="-50" max="50" step="1" value="${v}"><output id="wo-${id}">${v > 0 ? '+' : v < 0 ? '−' : '±'}${Math.abs(v)}%<small>${val}</small></output></div>`;
     const list = [sl('all', d.lumped ? 'All inductors and capacitors' : 'All line lengths', d.lumped ? 'moves every resonance together' : 'like a board with a different εr', '', w.all)]
-      .concat(d.params.map((p, i) => sl(i, `${p.des}${p.count > 1 ? ' ×' + p.count : ''}${p.kind === 'Z' ? ' width' : ''}`, p.role, whatValue(i), w.pct[i] || 0)));
+      .concat(d.params.map((p, i) => sl(i, `${p.des}${p.count > 1 ? ' ×' + p.count : ''}${p.kind === 'Z' ? ' width' : p.kind === 'K' ? ' gap' : ''}`, p.role, whatValue(i), w.pct[i] || 0)));
     return `<div class="blk"><h3><span class="grow">Change one value and see why</span><button type="button" class="btn" id="wi-reset">Reset</button></h3>
       <p class="sub">Each slider moves one ${d.lumped ? 'part' : 'track or part'} away from the value in your design (−50% to +50%). Dashed lines are your design; solid lines are the changed one. Nothing here changes your design.</p>
       <div class="wh-grid"><div class="wh-list">${list.join('')}</div><div class="wh-why" id="wi-why" aria-live="polite"></div></div></div>
@@ -1256,7 +1358,7 @@ ${diag}
     const { d, cfg, spec } = st, wilk = d.circuit === 'wilkinson', fsB = RF.linspace(cfg.f1, cfg.f2, 41);
     const W = whatNet(), sw = sweepOf(W.net, st.freqs), base = st.sum.use, now = RF.bandSummary(d.circuit, W.net, fsB, spec);
     const keys = wilk ? ['s11', 's22', 'iso'] : ['s11', 'iso'], names = wilk ? ['Input match', 'Output match', 'Isolation'] : ['Input match', 'Isolation'];
-    const sk = wilk && !d.unequal && !NW() ? ['thru'] : ['thru', 'coup'], sn = NW() ? ['Strongest output', 'Weakest output'] : wilk ? (d.unequal ? ['Output 1', 'Output 2'] : ['Each output']) : d.circuit === 'branchline' ? ['Through', 'Coupled'] : ['Output A', 'Output B'];
+    const sk = wilk && !d.unequal && !NW() ? ['thru'] : ['thru', 'coup'], sn = NW() ? ['Strongest output', 'Weakest output'] : wilk ? (d.unequal ? ['Output 1', 'Output 2'] : ['Each output']) : (d.circuit === 'branchline' || d.circuit === 'coupled') ? ['Through', 'Coupled'] : ['Output A', 'Output B'];
     $('wi-leg').innerHTML = names.map((n, i) => `<span><i class="c${i + 1}"></i>${n}</span>`).join('') + '<span><i class="g"></i>dashed: your design</span>';
     const ser = (ks, ns, a, b) => ks.map((k, i) => ({ cls: 'c' + (i + 1), name: ns[i] + ', design', data: a[k], ghost: 1 })).concat(ks.map((k, i) => ({ cls: 'c' + (i + 1), name: ns[i], data: b[k] })));
     let lo = -3.5, hi = -2.5; sk.forEach(k => [st.sw.use[k], sw[k]].forEach(a => a.forEach((v, j) => { if (isFinite(v) && st.freqs[j] >= cfg.f1 && st.freqs[j] <= cfg.f2) { lo = Math.min(lo, v); hi = Math.max(hi, v); } })));
@@ -1304,13 +1406,14 @@ ${diag}
   /* ---------- text blocks ---------- */
   const TECH = { lumped: 'Lumped L-C', ms: 'Microstrip', sl: 'Stripline' };
   // names of the two outputs and the ideal loss to each for the chosen split
-  function outNames() { const c = st.d.circuit; return c === 'wilkinson' ? ['output 1', 'output 2'] : c === 'branchline' ? ['through', 'coupled'] : ['output A', 'output B']; }
+  function outNames() { const c = st.d.circuit; return c === 'wilkinson' ? ['output 1', 'output 2'] : (c === 'branchline' || c === 'coupled') ? ['through', 'coupled'] : ['output A', 'output B']; }
   function theOut(i) { const n = outNames()[i]; return st.d.circuit === 'wilkinson' ? n : 'the ' + n; }
   function idealLoss() { const r = Math.pow(10, -(st.d.split || 0) / 10); return [10 * Math.log10(1 + r), 10 * Math.log10(1 + 1 / r)]; }
   const NW = () => st.d.ways > 2;
   const idealDb = () => NW() ? 10 * Math.log10(st.d.ways) : 3.0103;
   function title() {
     const { d } = st;
+    if (d.circuit === 'coupled') return `${num(d.proto.C)} dB coupled-line ${Math.abs(d.proto.C - 3) < 0.05 ? '90° hybrid' : 'coupler'}${d.N > 1 ? `, ${d.N} sections in tandem` : ''}`;
     if (NW()) return `${d.ways}-way Wilkinson power divider, ${d.topo === 'star' ? 'star' : 'tree' + (d.N > 1 ? ` of ${d.N}-section stages` : ' of 2-way stages')}`;
     const tail = d.unequal ? `, ${num(Math.abs(d.split))} dB unequal split` : '';
     if (d.unequal) return (d.circuit === 'wilkinson' ? 'Wilkinson power divider' : d.circuit === 'branchline' ? 'Branch-line 90° hybrid' : 'Rat-race 180° hybrid') + tail;
@@ -1321,19 +1424,21 @@ ${diag}
     const f0 = d.f0, ratio = cfg.f2 / cfg.f1, bw = 100 * (cfg.f2 - cfg.f1) / f0;
     if (!sum.use.pass && !st.busy) {
       const fixes = [];
-      if (d.circuit !== 'ratrace' && d.N < 3 && !d.unequal && !(NW() && d.topo === 'star')) fixes.push(`add a section (try ${d.N + 1})`);
+      if (d.circuit !== 'ratrace' && d.N < 3 && !d.unequal && !(NW() && d.topo === 'star')) fixes.push(d.circuit === 'coupled' ? `add a section in tandem (try ${d.N + 1})` : `add a section (try ${d.N + 1})`);
+      if (d.circuit === 'coupled' && st.sum.use.imb > spec.imb) fixes.push(`allow more imbalance: the ideal lines alone drift up to ${num(d.proto.errBest, 2)} dB over this band, so set “Allowed imbalance” to at least ${num(Math.ceil((st.sum.use.imb + 0.05) * 10) / 10, 2)} dB`);
       if (NW() && d.topo === 'star') fixes.push('switch to the tree with 2 sections');
       if (d.unequal) fixes.push('use a smaller split');
       if (d.lumped && d.m === 1) fixes.push('use 2 L-C cells per quarter-wave');
       if (d.lumped && !cfg.optimise) fixes.push('turn the optimiser on');
-      fixes.push('narrow the band', `accept a ${Math.max(3, Math.floor(spec.rl - sum.use.viol))} dB target`);
+      fixes.push('narrow the band');
+      if (/match|isolation/.test(st.worst.what)) fixes.push(`accept a ${Math.max(3, Math.floor(spec.rl - sum.use.viol))} dB target`);
       if (d.circuit === 'ratrace') fixes.push('for wide bands, use a coupled-line rat-race (not in this version)');
-      if (d.circuit === 'branchline' && d.N === 3) fixes.push('for very wide bands, use a coupled-line (Lange or tandem) coupler (not in this version)');
+      if (d.circuit === 'branchline' && d.N === 3) fixes.push('for very wide bands, try the coupled-line coupler (circuit 4) with 2 or 3 sections in tandem');
       add('crit', `<b>This design misses your ${spec.rl} dB target by ${sum.use.viol.toFixed(1)} dB.</b> The weakest point is ${st.worst.what}, ${st.worst.value} at ${fmtF(st.worst.f)}. To fix it you can: ${fixes.join('; ')}.`);
     }
     if (d.circuit !== 'wilkinson' && st.pass) {
       const w = 100 * (st.pass[1] - st.pass[0]) / f0;
-      add(sum.use.pass ? 'tip' : 'warn', `<b>Usable range: ${fmtF(st.pass[0])} to ${fmtF(st.pass[1])} (about ${num(w, 2)}% wide).</b> ${d.circuit === 'ratrace' ? 'A single rat-race ring only works well close to its centre frequency.' : d.N === 1 ? 'A single-section branch-line only works well close to its centre frequency. Adding sections widens it.' : `A ${d.N}-section branch-line covers more than the classic one.`} You asked for ${num(bw, 2)}%.`);
+      add(sum.use.pass ? 'tip' : 'warn', `<b>Usable range: ${fmtF(st.pass[0])} to ${fmtF(st.pass[1])} (about ${num(w, 2)}% wide).</b> ${d.circuit === 'ratrace' ? 'A single rat-race ring only works well close to its centre frequency.' : d.circuit === 'coupled' ? (d.N === 1 ? 'A single coupled section keeps its coupling within about ±0.5 dB over roughly an octave.' : `Sections in tandem trade a little balance for a wide band.`) : d.N === 1 ? 'A single-section branch-line only works well close to its centre frequency. Adding sections widens it.' : `A ${d.N}-section branch-line covers more than the classic one.`} You asked for ${num(bw, 2)}%.`);
     }
     if (NW() && d.topo === 'star') add(d.lumped ? 'tip' : 'warn', d.lumped
       ? `<b>The ${d.ways} resistors meet at one point.</b> With L-C parts that is easy: give the centre point its own pad and solder one end of every resistor to it.`
@@ -1349,6 +1454,14 @@ ${diag}
     } else {
       const ph = st.phys, sub = cfg.sub, lam4 = Object.values(ph)[0].lamG / 4 * 1000;
       d.params.forEach((p, i) => {
+        if (p.kind === 'K') {
+          const q = ph[i];
+          if (!q.ok) { add('crit', `<b>The coupled lines cannot be made.</b> ${num(d.proto.C)} dB in ${d.N === 1 ? 'one section' : d.N + ' sections'} needs Z0e ${num(q.Ze)} Ω and Z0o ${num(q.Zo)} Ω, which no width and gap on this board gives. ${d.N < 3 ? `Use more sections in tandem (each one is then looser)` : 'Use a looser coupling'}.`); return; }
+          if (q.S < sub.wmin) add('crit', `<b>The gap between the coupled lines is ${q.S.toFixed(3)} mm</b>, below your ${sub.wmin} mm limit. ${d.N < 3 ? `Use ${d.N + 1} sections in tandem: each one then couples less, so the gap grows.` : 'Use a thinner board or a looser coupling.'}`);
+          else if (q.S < 0.2) add('warn', `<b>The gap is only ${q.S.toFixed(3)} mm.</b> Small errors in the etch change the coupling a lot. Ask your board maker for their minimum gap and tolerance.`);
+          if (q.W < sub.wmin) add('crit', `<b>The coupled tracks are ${q.W.toFixed(3)} mm wide</b>, below your ${sub.wmin} mm limit.`);
+          return;
+        }
         if (p.kind !== 'Z') return; const W = ph[i].W;
         if (W < sub.wmin) add('crit', `<b>${p.des} is too narrow to make.</b> ${num(ph[i].Z)} Ω needs a ${W.toFixed(3)} mm track, below your ${sub.wmin} mm limit. Use a ${cfg.tech === 'ms' ? 'thicker board' : 'larger ground spacing'} or a lower-εr material.`);
         else if (W > lam4 / 3) add('warn', `<b>${p.des} is very wide for its length</b> (${fmtLen(W)} wide, ${fmtLen(lam4)} long). The junctions will not behave like the ideal model. Use a thinner board.`);
@@ -1357,7 +1470,11 @@ ${diag}
       else if (lam4 > 60) add('warn', `<b>Each quarter-wave line is ${fmtLen(lam4)} long.</b> It works, but the board is large. Meander the lines or consider L and C parts.`);
       if (cfg.tech === 'ms' && sub.h * 1e-3 * cfg.f2 / RF.C0 > 0.05) add('warn', `<b>The board is thick for this frequency.</b> The microstrip formulas lose accuracy and the line starts to radiate. Use a thinner board.`);
       if (sub.tand >= 0.015 && cfg.f2 > 3e9) add('warn', `<b>FR-4 is lossy and its εr is loosely controlled above about 3 GHz.</b> Expect extra loss and a frequency shift. A low-loss laminate such as RO4350B is the usual choice.`);
-      add('tip', `<b>Before you order:</b> T-junctions, bends and the connector launch are not modelled. Check the layout in an EM simulator (Sonnet Lite, openEMS) or at least in Qucs-S with junction models.`);
+      if (d.circuit === 'coupled') {
+        const q = Object.values(ph)[0];
+        if (q.ok && cfg.tech === 'ms') add('warn', `<b>Microstrip couplers leak a little.</b> The even mode travels slower than the odd mode here (εeff ${q.eeE.toFixed(2)} against ${q.eeO.toFixed(2)}), so the isolation and match cannot be perfect. That is already in the board simulation. Stripline does not have this problem.`);
+        add('tip', `<b>Before you order:</b> these width and gap formulas are quasi-static. On a real board the coupling often comes out 1 to 2 dB stronger than they say, so check one section in an EM simulator (openEMS, Sonnet Lite) and adjust the gap. ${d.N > 1 ? 'The crossovers between sections (0 Ω jumpers) and the bends are not modelled either.' : ''}`);
+      } else add('tip', `<b>Before you order:</b> T-junctions, bends and the connector launch are not modelled. Check the layout in an EM simulator (Sonnet Lite, openEMS) or at least in Qucs-S with junction models.`);
     }
     if (d.circuit === 'wilkinson' && ratio > 1.6 && d.N === 1 && sum.use.pass) add('tip', `A single section just covers this band. Two sections would give more margin.`);
     return out;
@@ -1408,6 +1525,12 @@ ${diag}
       S('Ladder layout', tag('Structure'), `<p>Two through lines, each made of ${N} quarter-wave sections, joined by ${N + 1} quarter-wave branches. Each extra branch adds another path whose reflections cancel at a slightly different frequency, which is what widens the band.</p>`);
       if (N === 2) S('Where the search starts', tag('Formula'), `<p>The three-branch coupler has an exact solution at f₀: through sections of Z₀, outer branches of Z₀·(1+√2) and a middle branch of Z₀·√2. It gives a perfect 3 dB, 90° split at the centre frequency.</p><div class="eq">Z(through) = ${num(z0)} Ω &nbsp;&nbsp; Z(outer branches) = ${num(z0 * (1 + Math.SQRT2), 4)} Ω &nbsp;&nbsp; Z(middle branch) = ${num(z0 * Math.SQRT2, 4)} Ω</div>`);
       S('Line impedances for your band', tag('Band search'), `<p>There is no simple formula for ${N === 2 ? 'the widest-band' : 'a four-branch'} design, so the impedances were found by search with ideal lines: the set that gives the best worst-case input match, isolation, amplitude balance and 90° phase across ${band(cfg)}. Branches were capped at 3·Z₀ (${num(3 * z0)} Ω), because thinner tracks cannot be made reliably. Top and bottom, and left and right, stay symmetric.</p><div class="eq">${P.Zs.map((z, k) => `${'TL' + (k + 1)} (through) = ${num(z, 4)} Ω`).join(' &nbsp;&nbsp; ')}</div><div class="eq">${P.Zb.map((z, j) => `${'TL' + (P.Zs.length + j + 1)} (${j === 0 ? 'outer branches' : 2 * j === N ? 'middle branch' : 'inner branches'}) = ${num(z, 4)} Ω`).join(' &nbsp;&nbsp; ')}</div>${P.Zb.some(z => z >= 2.99 * z0) ? `<p>The branches hit the ${num(3 * z0)} Ω cap. With equal 3 dB coupling, a ${N}-section design wants even higher branch impedances, which is why designs with this many branches are rare.</p>` : ''}`);
+    } else if (d.circuit === 'coupled') {
+      const P = d.proto, N = d.N, kdb = k => (-20 * Math.log10(k)).toFixed(2);
+      S('Coupling factor', tag('Formula'), `<p>${num(P.C)} dB of coupling means the coupled port gets a voltage fraction K of the input; the through port gets the rest of the power.</p><div class="eq">K = 10^(−${num(P.C)}/20) = ${num(P.K, 4)} &nbsp;&nbsp; through = √(1 − K²) = ${num(Math.sqrt(1 - P.K * P.K), 4)} (${(20 * Math.log10(Math.sqrt(1 - P.K * P.K))).toFixed(2).replace('-', '−')} dB)</div>`);
+      if (N > 1) S(`Share it over ${N} sections in tandem`, tag('Formula') + ' ' + tag('Shelton, Wolfe & Van Wagoner 1965', 1), `<p>Each section's through output feeds the next section's input, and its coupled output feeds the next section's isolated port. The two paths add, so ${N} sections of k = sin φ couple like one section of sin(${N}·φ). That lets each section be much looser, so the gap between the lines is wide enough to etch.</p><div class="eq">φ = asin(K) / ${N} = ${num(Math.asin(P.K) * 180 / Math.PI / N, 4)}° &nbsp;&nbsp; k = sin φ = ${num(P.kExact, 4)} (${kdb(P.kExact)} dB per section)</div>`);
+      if (Math.abs(P.k - P.kExact) > 1e-4) S('Best balance across your band', tag('Band search'), `<p>With exactly ${kdb(P.kExact)} dB per section the split is perfect at f₀ but drifts towards the band edges (worst error ${P.errExact.toFixed(2)} dB, ideal lines). A slightly stronger section over-couples the middle and under-couples the edges, so the error is spread evenly (equal ripple):</p><div class="eq">k = ${num(P.k, 4)} (${kdb(P.k)} dB per section) &nbsp;&nbsp; worst split error ${P.errExact.toFixed(2)} → ${P.errBest.toFixed(2)} dB</div>`);
+      S('Even- and odd-mode impedances', tag('Formula') + ' ' + tag('Pozar', 1), `<p>Two lines side by side carry two waves: the even mode (both lines at the same voltage) and the odd mode (opposite voltages). Their impedances set the coupling, and their geometric mean must be Z₀ so every port is matched.</p><div class="eq">Z0e = Z₀·√((1+k)/(1−k)) = ${num(P.Ze, 4)} Ω &nbsp;&nbsp; Z0o = Z₀·√((1−k)/(1+k)) = ${num(P.Zo, 4)} Ω &nbsp;&nbsp; √(Z0e·Z0o) = ${num(Math.sqrt(P.Ze * P.Zo), 4)} Ω</div>`);
     } else {
       if (d.unequal) S('Ring impedances', tag('Formula'), `<p>With a voltage ratio k = 10^(−${num(dSplit)}/20) = ${num(Math.pow(10, -dSplit / 20), 4)}, the arms next to the stronger output get the lower impedance. The two values alternate round the ring.</p><div class="eq">Z(arms 2-1 and 3-4) = Z₀·√(1+k²) = ${num(d.proto.Zx, 4)} Ω &nbsp;&nbsp; Z(arm 1-3 and the 3λ/4 arm) = Z₀·√(1+k²)/k = ${num(d.proto.Zy, 4)} Ω</div>`); else
       S('Ring impedance', tag('Formula'), `<p>A ring one and a half wavelengths around. Three arms are a quarter-wave long and one is three quarter-waves. From the sum port the two paths to each output differ by nothing, and the two paths to the difference port differ by half a wavelength, so they cancel there.</p><div class="eq">Z(ring) = √2 · Z₀ = ${num(d.proto.Zr, 4)} Ω</div>`);
@@ -1422,8 +1545,16 @@ ${diag}
       S('Add real part losses', tag('Simulation'), `<p>The final column is simulated with inductor Q = ${cfg.parts.qL} and capacitor Q = ${cfg.parts.qC}. Each inductor gets a series resistance and each capacitor a parallel conductance:</p><div class="eq">R(series) = ω·L / Q &nbsp;&nbsp;&nbsp; G(parallel) = ω·C / Q</div><p>${d.unequal ? `Loss to ${theOut(0)}: ${sum.use.l1[0].toFixed(2)}–${sum.use.l1[1].toFixed(2)} dB (ideal ${idealLoss()[0].toFixed(2)}); to ${theOut(1)}: ${sum.use.l2[0].toFixed(2)}–${sum.use.l2[1].toFixed(2)} dB (ideal ${idealLoss()[1].toFixed(2)}).` : `Loss to each output rises from the ideal ${idealDb().toFixed(2)} dB to ${sum.use.ilMin.toFixed(2)}–${sum.use.ilMax.toFixed(2)} dB across the band.`}</p>`);
     } else {
       const ph = st.phys, sub = cfg.sub, ms = cfg.tech === 'ms';
-      S('Track width for each impedance', tag(ms ? 'Hammerstad–Jensen model' : 'Cohn / Wheeler model'), `<p>${ms ? `The microstrip equations give impedance from width, not the other way round. So the width is found by trying values until the model returns the impedance you need (εr = ${sub.er}, h = ${sub.h} mm, copper ${sub.t} mm).` : `Stripline impedance depends on the track width and the ground-to-ground spacing (εr = ${sub.er}, b = ${sub.b} mm, copper ${sub.t} mm). The width is found by trying values until the model returns the impedance you need.`}</p>${d.params.map((p, i) => p.kind === 'Z' ? `<div class="eq">${p.des}: ${num(ph[i].Z, 4)} Ω → W = ${ph[i].W.toFixed(3)} mm${ms ? ` &nbsp;&nbsp; W/h = ${num(ph[i].W / sub.h)} &nbsp;&nbsp; ε(eff) = ${num(ph[i].eeffF, 4)}` : ''}</div>` : '').join('')}`);
-      S('Line length', tag('Formula'), `<p>The wave travels slower on the board than in air by √ε(eff)${ms ? ', which depends on the width, so each line has its own wavelength' : ' = √εr, because stripline is fully inside the dielectric'}.</p><div class="eq">λ/4 = c / (4 · f₀ · √ε(eff))</div>${d.params.map((p, i) => p.kind === 'Z' ? `<div class="eq">${p.des}: λ/4 = ${fmtLen(ph[i].lamG / 4 * 1000)}</div>` : '').join('')}`);
+      if (d.circuit === 'coupled') {
+        const q = Object.values(ph)[0];
+        if (q.ok) {
+          S('Width and gap', tag(ms ? 'Kirschning–Jansen model' : 'Cohn model') + ' ' + tag('same as KiCad', 1), `<p>The coupled-line equations give Z0e and Z0o from the width W and gap S, not the other way round. So both are found together by Newton's method until the model returns the impedances you need (εr = ${sub.er}, ${ms ? 'h = ' + sub.h : 'b = ' + sub.b} mm, copper ${sub.t * 1000} µm, at f₀).</p><div class="eq">W = ${q.W.toFixed(3)} mm &nbsp;&nbsp; S = ${q.S.toFixed(3)} mm &nbsp;&nbsp; → Z0e ${num(q.Zeb, 4)} Ω, Z0o ${num(q.Zob, 4)} Ω</div>`);
+          S('Section length', tag('Formula'), `<p>${ms ? `In microstrip the two modes travel at different speeds: the even mode has more of its field in the board (εeff ${q.eeE.toFixed(3)}), the odd mode more in the air (εeff ${q.eeO.toFixed(3)}). Each section is made a quarter-wave long for the average of the two.` : 'In stripline both modes travel at the same speed, so this is an ordinary quarter-wave.'}</p><div class="eq">L = c / (4 · f₀ · ${ms ? '(εe·εo)^¼' : '√εr'}) = ${fmtLen(q.len * 1000)}${d.N > 1 ? ` &nbsp;&nbsp; × ${d.N} sections` : ''}</div>`);
+        }
+      } else {
+        S('Track width for each impedance', tag(ms ? 'Hammerstad–Jensen model' : 'Cohn / Wheeler model'), `<p>${ms ? `The microstrip equations give impedance from width, not the other way round. So the width is found by trying values until the model returns the impedance you need (εr = ${sub.er}, h = ${sub.h} mm, copper ${sub.t} mm).` : `Stripline impedance depends on the track width and the ground-to-ground spacing (εr = ${sub.er}, b = ${sub.b} mm, copper ${sub.t} mm). The width is found by trying values until the model returns the impedance you need.`}</p>${d.params.map((p, i) => p.kind === 'Z' ? `<div class="eq">${p.des}: ${num(ph[i].Z, 4)} Ω → W = ${ph[i].W.toFixed(3)} mm${ms ? ` &nbsp;&nbsp; W/h = ${num(ph[i].W / sub.h)} &nbsp;&nbsp; ε(eff) = ${num(ph[i].eeffF, 4)}` : ''}</div>` : '').join('')}`);
+        S('Line length', tag('Formula'), `<p>The wave travels slower on the board than in air by √ε(eff)${ms ? ', which depends on the width, so each line has its own wavelength' : ' = √εr, because stripline is fully inside the dielectric'}.</p><div class="eq">λ/4 = c / (4 · f₀ · √ε(eff))</div>${d.params.map((p, i) => p.kind === 'Z' ? `<div class="eq">${p.des}: λ/4 = ${fmtLen(ph[i].lamG / 4 * 1000)}</div>` : '').join('')}`);
+      }
       if (d.circuit === 'wilkinson') S('Round the resistors', tag('Standard values'), `<p>Resistors are rounded to ${cfg.parts.rSeries}, then neighbouring values are tried and kept if they improve the worst in-band figure. Use small thin-film chip resistors (0402 or 0603) so their own inductance stays low.</p>`);
       if (ms && d.jspec && cfg.jx !== 'o') {
         const lns = d.params.map((p, i) => [p, i]).filter(([p, i]) => p.kind === 'Z' && st.jcorr && Math.abs(st.jcorr[i]) > 1e-7);
@@ -1444,6 +1575,14 @@ ${diag}
         : `<p class="note">Standard ${cfg.parts.lcSeries} / ${cfg.parts.rSeries} values, checked across your whole band. They can differ from the textbook formula values; tick “Compare with formula values” to see both.</p>`;
       return `<div class="scroll"><table><thead><tr><th>Ref</th><th>Part</th><th class="n">Qty</th>${extra}<th class="n use">Value</th></tr></thead><tbody>${d.params.map((p, i) =>
         `<tr><td class="ref">${p.des}</td><td>${p.role}</td><td class="n">${p.count}</td>${showAll ? `<td class="n dim">${fmtV(p.kind, st.formula[i])}</td>${hasOpt ? `<td class="n dim">${fmtV(p.kind, st.opt[i])}</td>` : ''}` : ''}<td class="n use">${fmtV(p.kind, st.use[i])}</td></tr>`).join('')}</tbody></table></div>${note}`;
+    }
+    if (d.circuit === 'coupled') {
+      const ph = st.phys, i = d.params.findIndex(p => p.kind === 'K'), p = d.params[i], q = ph[i];
+      if (!q.ok) return `<p class="note">No width and gap on this board gives Z0e ${num(q.Ze, 4)} Ω and Z0o ${num(q.Zo, 4)} Ω. See the notes above.</p>`;
+      const air = RF.C0 / d.f0 / 4 * 1000;
+      return `<div class="scroll"><table><thead><tr><th>Ref</th><th>Line</th><th class="n">Qty</th><th class="n">Z0e / Z0o</th><th class="n use">Width</th><th class="n use">Gap</th><th class="n use">Length</th><th class="n">Loss</th></tr></thead><tbody>`
+        + `<tr><td class="ref">${p.des}</td><td>${p.role}</td><td class="n">${p.count}</td><td class="n">${num(q.Ze, 4)} / ${num(q.Zo, 4)} Ω<small class="dim" style="display:block">k = ${num(q.k, 4)} (${(-20 * Math.log10(q.k)).toFixed(2)} dB)</small></td><td class="n use">${q.W.toFixed(3)} mm</td><td class="n use">${q.S.toFixed(3)} mm</td><td class="n use">${fmtLen(q.len * 1000)}</td><td class="n dim">${num(q.lossDbPerM * q.len, 2)} dB per section</td></tr>`
+        + `</tbody></table></div><p class="note"><b>Width, gap and length are on your board.</b> Width is each of the two tracks; gap is the copper-free space between them. For an ideal check in Qucs-S use the coupled-line part CTLIN with Ze = ${num(q.Ze, 4)} Ω, Zo = ${num(q.Zo, 4)} Ω and a length of ${fmtLen(air)} (90° in air); on your board use MCOUPLED with the width, gap and length above.${d.N > 1 ? ` Join the ${d.N} sections as in the schematic: through to the next input, coupled to the next isolated port.` : ''}</p>`;
     }
     const ph = st.phys, lines = d.params.map((p, i) => [p, i]).filter(([p]) => p.kind === 'Z'), res = d.params.map((p, i) => [p, i]).filter(([p]) => p.kind === 'R');
     let h = `<div class="scroll"><table><thead><tr><th>Ref</th><th>Line</th><th class="n">Qty</th><th class="n">Impedance</th><th class="n use">Width</th><th class="n use">Length</th><th class="n">Loss</th></tr></thead><tbody>${lines.map(([p, i]) => {
@@ -1469,13 +1608,13 @@ ${diag}
     if (d.circuit === 'wilkinson' && d.unequal) rows.push(['Split error, worst', s => s.imb.toFixed(2) + ' dB', s => s.imb <= spec.imb + 0.01, `≤ ${spec.imb} dB`]);
     if (d.circuit !== 'wilkinson') {
       rows.push([d.unequal ? 'Split error, worst' : 'Amplitude imbalance, worst', s => s.imb.toFixed(2) + ' dB', s => s.imb <= spec.imb + 0.01, `≤ ${spec.imb} dB`]);
-      rows.push([`Phase error from ${d.circuit === 'branchline' ? '90°' : '0°'}, worst`, s => s.phErr.toFixed(1) + '°', s => s.phErr <= spec.ph + 0.05, `≤ ${spec.ph}°`]);
+      rows.push([`Phase error from ${d.circuit === 'ratrace' ? '0°' : '90°'}, worst`, s => s.phErr.toFixed(1) + '°', s => s.phErr <= spec.ph + 0.05, `≤ ${spec.ph}°`]);
     }
     return `<div class="scroll"><table><thead><tr><th>Across ${band(st.cfg)}</th>${cols.map(c => `<th class="n${c[3] ? ' use' : ''}">${c[0]}<br><span style="font-weight:400">${c[1]}</span></th>`).join('')}<th class="n">Target</th></tr></thead><tbody>${rows.map(r =>
       `<tr><td>${r[0]}</td>${cols.map(c => `<td class="n${c[3] ? ' use' : ''}">${r[1](c[2])}${r[2] ? `<span class="mark ${r[2](c[2]) ? 'ok' : 'bad'}">${r[2](c[2]) ? '✓' : '✗'}</span>` : ''}</td>`).join('')}<td class="n dim">${r[3]}</td></tr>`).join('')}</tbody></table></div>`;
   }
   function render() {
-    const { d, cfg, spec, sum } = st, wilk = d.circuit === 'wilkinson', nParts = d.params.reduce((a, p) => a + (p.kind === 'Z' ? 0 : p.count), 0);
+    const { d, cfg, spec, sum } = st, wilk = d.circuit === 'wilkinson', nParts = d.params.reduce((a, p) => a + (p.kind === 'Z' || p.kind === 'K' ? 0 : p.count), 0);
     const status = st.busy
       ? `<div class="status busy">${ICON.busy}<div><b>Optimising…</b><small>Trying value sets across your band</small><div class="bar"><i></i></div></div></div>`
       : sum.use.pass
@@ -1496,7 +1635,7 @@ ${diag}
     ].filter(Boolean);
     const names = NW() ? ['Input match (S11)', 'Output match, worst output', 'Isolation, worst pair of outputs'] : wilk ? ['Input match (S11)', 'Output match (S22)', 'Isolation between outputs (S32)'] : ['Input match (S11)', 'Isolation (S41)'];
     const keys = wilk ? ['s11', 's22', 'iso'] : ['s11', 'iso'];
-    const splitNames = NW() ? ['Strongest output', 'Weakest output'] : wilk ? (d.unequal ? ['To output 1 (S21)', 'To output 2 (S31)'] : ['To each output (S21)']) : d.circuit === 'branchline' ? ['Through (S21)', 'Coupled (S31)'] : ['Output A (S21)', 'Output B (S31)'], splitKeys = wilk && !d.unequal && !NW() ? ['thru'] : ['thru', 'coup'];
+    const splitNames = NW() ? ['Strongest output', 'Weakest output'] : wilk ? (d.unequal ? ['To output 1 (S21)', 'To output 2 (S31)'] : ['To each output (S21)']) : (d.circuit === 'branchline' || d.circuit === 'coupled') ? ['Through (S21)', 'Coupled (S31)'] : ['Output A (S21)', 'Output B (S31)'], splitKeys = wilk && !d.unequal && !NW() ? ['thru'] : ['thru', 'coup'];
     const ghostName = d.lumped ? 'textbook-formula values' : 'ideal lossless lines';
     const tolText = d.lumped ? `inductors ±${num(tol.L * 100)}%, capacitors ±${num(tol.C * 100)}%, resistors ±${num(tol.R * 100)}%` : `εr ±${tol.er}, track width ±${num(tol.w * 100)}%${wilk ? `, resistors ±${num(tol.R * 100)}%` : ''}`;
     const TABS = [['design', d.lumped ? 'Parts' : 'Dimensions'], ['perf', 'Performance'], ['what', 'What if?'], ['tol', 'Tolerance'], ['how', 'How it was calculated'], ['src', 'Limits and sources']];
@@ -1518,7 +1657,8 @@ ${diag}
     <h2 class="ponly ptitle">${d.lumped ? 'Parts' : 'Dimensions'}</h2>
     <div class="blk"><h3><span class="grow">Schematic</span><button type="button" class="btn" id="copy">Copy ${d.lumped ? 'parts' : 'dimensions'} list</button></h3>
       <div class="schem scroll">${schematic()}</div></div>
-    ${d.lumped ? '' : (() => { st.layoutNote = ''; const L = layoutSvg(); return `<div class="blk"><h3>Board layout, to scale</h3>
+    ${d.circuit === 'coupled' ? `<div class="blk"><h3>Board layout</h3><p class="note">There is no board preview or layout export for coupled lines. Draw the sections in your PCB tool from the width, gap and length below.${d.N > 1 ? ` With ${d.N} sections in tandem the joins cross each other, so you will need crossovers (for example 0 Ω jumpers over a narrowed track).` : ''}</p></div>` : ''}
+    ${d.lumped || d.circuit === 'coupled' ? '' : (() => { st.layoutNote = ''; const L = layoutSvg(); return `<div class="blk"><h3>Board layout, to scale</h3>
       <p class="sub">Top view of the copper${cfg.tech === 'sl' ? ' on the inner layer' : ''}, drawn from the real widths and lengths. Hover a track for its numbers. Copper area about <b>${L.size[0].toFixed(1)} × ${L.size[1].toFixed(1)} mm</b>, plus connectors. Feed lines are ${num(cfg.z0)} Ω (${L.w50.toFixed(2)} mm).${L.narrow ? ' <b style="color:var(--bad)">Red tracks are narrower than your fab limit.</b>' : ''}</p>
       ${d.circuit === 'wilkinson' ? `<label class="mini" style="max-width:300px;margin-bottom:8px">Resistor size<select id="respkg">${[['0402', '0.5 mm gap'], ['0603', '0.8 mm gap'], ['0805', '1.0 mm gap'], ['1206', '1.6 mm gap']].map(([k, t]) => `<option value="${k}" ${resPkg === k ? 'selected' : ''}>${k} (${t} in the copper)</option>`).join('')}</select></label>` : ''}
       <div class="board">${L.svg}</div>
@@ -1592,7 +1732,8 @@ ${diag}
       <div><h3>Not modelled</h3><ul>
         <li>Pad, via and track parasitics, and the connector launch.</li>
         <li>Inductor and capacitor self-resonance. Q is treated as constant with frequency.</li>
-        <li>Microstrip T-junctions, bends and coupling between neighbouring lines.</li>
+        <li>Microstrip bends, width steps and stray coupling between neighbouring lines. (T-junctions are modelled on microstrip boards when that option is on.)</li>
+        <li>The crossovers (0 Ω jumpers) between coupled-line sections in tandem.</li>
         <li>Stripline uses one centred track between two grounds.</li>
       </ul><p style="margin-top:8px">Treat the result as a strong first design. Check it in Qucs-S or an EM simulator before you order boards.</p></div>
       <div><h3>Checked against</h3><ul>
@@ -1601,10 +1742,14 @@ ${diag}
         <li>Pozar’s 50 Ω stripline example (εr 2.2, b 3.2 mm): 2.66 mm.</li>
         <li>Steer’s 400 MHz lumped Wilkinson: 28.13 nH, 5.627 pF, 100 Ω.</li>
         <li>The three-branch coupler closed form at f₀.</li>
+        <li>Qucs-S (qucsator) for every exported file: MLIN, MTEE, MCOUPLED and CTLIN against this page's own simulation.</li>
+        <li>KiCad's PCB calculator for coupled microstrip and stripline.</li>
       </ul></div>
       <div><h3>Sources</h3><ul>
         <li>S. B. Cohn, “A Class of Broadband Three-Port TEM-Mode Hybrids”, IEEE Trans. MTT, 1968.</li>
         <li>D. M. Pozar, <i>Microwave Engineering</i>, 4th ed.</li>
+        <li>J. P. Shelton, J. Wolfe and R. Van Wagoner, “Tandem Couplers and Phase Shifters for Multi-Octave Bandwidth”, <i>Microwaves</i>, April 1965.</li>
+        <li>M. Kirschning and R. H. Jansen, coupled microstrip (1984); S. B. Cohn, coupled stripline (1955).</li>
         <li>Hammerstad and Jensen (1980) and Kirschning and Jansen (1982), as given in the <a href="https://qucs.sourceforge.net/tech/node75.html">Qucs technical papers</a>.</li>
         <li>M. Steer, <a href="https://eng.libretexts.org/Bookshelves/Electrical_Engineering/Electronics/Fundamentals_of_Microwave_and_RF_Design_(Steer)/09:_Passive_Components/9.10:_Wilkinson_Combiner_and_Divider">Wilkinson combiner and divider</a>.</li>
         <li><a href="https://www.microwaves101.com/encyclopedias/multistage-wilkinsons">Microwaves101, multistage Wilkinsons</a>.</li>

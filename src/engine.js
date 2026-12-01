@@ -197,7 +197,7 @@ const RF = (() => {
       return { s11: dB(S, 1, 1), s22: Math.max(dB(S, 2, 2), dB(S, 3, 3)), iso: dB(S, 3, 2), thru: a, coup: b, imb: Math.abs(a - b - split), phErr: Math.abs(wrap(ph(S, 2, 1) - ph(S, 3, 1))) };
     }
     const a = dB(S, 2, 1), b = dB(S, 3, 1), dph = wrap(ph(S, 2, 1) - ph(S, 3, 1));
-    const phErr = circuit === 'branchline' ? Math.abs(Math.abs(dph) - 90) : Math.abs(dph);
+    const phErr = (circuit === 'branchline' || circuit === 'coupled') ? Math.abs(Math.abs(dph) - 90) : Math.abs(dph);
     return { s11: dB(S, 1, 1), s22: dB(S, 2, 2), iso: dB(S, 4, 1), thru: a, coup: b, imb: Math.abs(a - b - split), phErr };
   }
   // how far a single frequency point is from the spec, in dB-like units. <= 0 means it passes.
@@ -494,6 +494,57 @@ const RF = (() => {
     return sum.map((v, i) => cnt[i] ? -v / cnt[i] : 0);
   }
 
+  /* ---------- coupled lines (4-port) ---------- */
+  // Ports in order [a1, a2, b1, b2]: line A runs a1→a2, line B runs b1→b2 beside it.
+  // Even and odd modes are two separate lines (impedance Z, loss α Np, phase β rad over the length);
+  // the 4-port is their average (same line) and half-difference (other line).
+  function modeY(Z, al, be) {   // 2-port Y of one mode: Y11 = coth(γl)/Z, Y12 = −csch(γl)/Z
+    const sh = cx(Math.sinh(al) * Math.cos(be), Math.cosh(al) * Math.sin(be)), ch = cx(Math.cosh(al) * Math.cos(be), Math.sinh(al) * Math.sin(be));
+    const y12 = cdiv(cx(-1 / Z, 0), sh);
+    return { y11: cdiv(csc(ch, 1 / Z), sh), y12 };
+  }
+  function clY(Ze, Zo, ae, be, ao, bo) {
+    const E = modeY(Ze, ae, be), O = modeY(Zo, ao, bo);
+    const s11 = csc(cadd(E.y11, O.y11), 0.5), s12 = csc(cadd(E.y12, O.y12), 0.5), d11 = csc(csub(E.y11, O.y11), 0.5), d12 = csc(csub(E.y12, O.y12), 0.5);
+    return [[s11, s12, d11, d12], [s12, s11, d12, d11], [d11, d12, s11, s12], [d12, d11, s12, s11]];
+  }
+  // mode data of a physical coupled pair at f (Hz): microstrip (Kirschning–Jansen) or stripline (Cohn), via the TL models
+  const TLlib = () => (typeof TL !== 'undefined' ? TL : require('./tl.js'));
+  function clModes(tech, sub, W, S, f) {
+    const p = { W, S, h: tech === 'ms' ? sub.h : sub.b, t: sub.t, er: sub.er, tand: sub.tand, rho: RHO_CU, rough: 0, L: 1, f: f / 1e9 };
+    const r = TLlib().analyze(tech === 'ms' ? 'cms' : 'csl', p);
+    // losses come back in dB for 1 mm
+    return { Ze: r.Ze, Zo: r.Zo, eeE: r.eeE, eeO: r.eeO, aE: (r.condE + r.dielE) / 8.686 * 1e3, aO: (r.condO + r.dielO) / 8.686 * 1e3 };   // α in Np/m
+  }
+  // ideal TEM section (coupling k, impedance z0, θ0 at f0) or a physical one ({tech, sub, W, S, len m})
+  function clElement(nodes, spec) {
+    if (spec.ideal) {
+      const { k, z0, th0, f0 } = spec, Ze = z0 * Math.sqrt((1 + k) / (1 - k)), Zo = z0 * Math.sqrt((1 - k) / (1 + k));
+      return { t: 'NP', kind: 'cl', nodes, spec, yf: f => { const b = th0 * f / f0; return clY(Ze, Zo, 1e-7, b, 1e-7, b); } };
+    }
+    const cache = new Map();
+    return { t: 'NP', kind: 'cl', nodes, spec, yf: f => {
+      let m = cache.get(f); if (!m) { m = clModes(spec.tech, spec.sub, spec.W, spec.S, f); cache.set(f, m); }
+      const k0 = 2 * Math.PI * f / C0, L = spec.len;
+      return clY(m.Ze, m.Zo, Math.max(m.aE * L, 1e-7), k0 * Math.sqrt(m.eeE) * L, Math.max(m.aO * L, 1e-7), k0 * Math.sqrt(m.eeO) * L);
+    } };
+  }
+  // ideal tandem of N equal sections: S-parameters at f (ports in, through, coupled, isolated)
+  function tandemNet(N, k, z0, f0) {
+    const els = [];
+    for (let s = 0; s < N; s++) els.push(clElement(clNodes(s, N), { ideal: true, k, z0, th0: Math.PI / 2, f0 }));
+    return { n: 4 * N - 2 * (N - 1), ports: clPorts(N), z0, els };
+  }
+  // node numbers: section s has a1, a2, b1, b2. Section s's a2 is section s+1's a1, its b1 is section s+1's b2.
+  // ports: 1 = first a1 (input), 2 = last a2 (through), 3 = last b1 (coupled), 4 = first b2 (isolated)
+  function clNodes(s, N) {
+    // nodes 1..4 are the ports; inner joints numbered after them
+    const a1 = s === 0 ? 1 : 4 + 2 * (s - 1) + 1, b2 = s === 0 ? 4 : 4 + 2 * (s - 1) + 2;
+    const a2 = s === N - 1 ? 2 : 4 + 2 * s + 1, b1 = s === N - 1 ? 3 : 4 + 2 * s + 2;
+    return [a1, a2, b1, b2];
+  }
+  const clPorts = () => [1, 2, 3, 4];
+
   function makeDesign(cfg) {
     const { circuit, z0 } = cfg, f0 = (cfg.f1 + cfg.f2) / 2, w0 = 2 * Math.PI * f0;
     const lumped = cfg.tech === 'lumped', m = lumped ? (cfg.cells || 1) : 1, thc = rad(90 / m);
@@ -748,6 +799,22 @@ const RF = (() => {
         };
       }
       d.portNames = ['Input', 'Through', 'Coupled', 'Isolated'];
+    } else if (circuit === 'coupled') {
+      // Coupled-line (backward-wave) coupler, one section or N equal sections in tandem.
+      // Tandem: each section's through feeds the next one's input, its coupled port the next one's isolated port,
+      // so the total coupling is K = sin(N·φ) with each section k = sin φ (Pozar; Shelton's tandem).
+      const N = Math.max(1, cfg.sections || 1), C = cfg.coup || 3, K = Math.pow(10, -C / 20), kExact = Math.sin(Math.asin(K) / N);
+      d.N = N; d.coupK = K; d.split = 20 * Math.log10(Math.sqrt(1 - K * K) / K);
+      // Best balance across the band: a little more coupling per section than the centre-frequency value spreads the
+      // error evenly over the band (equal ripple). Found on the ideal lines, so it is the same for any board.
+      const fs = linspace(cfg.f1, cfg.f2, 41), err = k => { const net = tandemNet(N, k, z0, f0); let w = 0; for (const f of fs) { const S = simulate(net, f); w = Math.max(w, Math.abs(dB(S, 2, 1) - dB(S, 3, 1) - d.split)); } return w; };
+      let kUse = kExact;
+      if (N > 1 || cfg.f2 / cfg.f1 > 1.05) { const kb = golden(err, kExact * 0.97, Math.min(0.95, kExact * 1.25)); if (err(kb) < err(kExact) - 1e-3) kUse = kb; }
+      d.proto = { K, C, N, kExact, k: kUse, Ze: z0 * Math.sqrt((1 + kUse) / (1 - kUse)), Zo: z0 * Math.sqrt((1 - kUse) / (1 + kUse)), errExact: err(kExact), errBest: err(kUse), f0 };
+      const iK = P('CL1', 'K', N === 1 ? 'Coupled-line section, quarter-wave' : `Coupled-line section, quarter-wave (all ${N} the same)`, N, kUse, { theta: 90 });
+      d.n = 4 + 2 * (N - 1); d.ports = clPorts(N);
+      structure = add => { for (let s = 0; s < N; s++) add.CL(clNodes(s, N), iK); };
+      d.portNames = ['Input', 'Through', 'Coupled', 'Isolated'];
     } else {   // rat-race: ring order 2 - 1 - 3 - 4 - (three quarter-waves) - back to 2
       // Unequal: output A (port 2) gets `split` dB more. Arms next to the louder output are the lower impedance.
       const k = Math.pow(10, -split / 20), Zx = d.unequal ? z0 * Math.sqrt(1 + k * k) : Math.SQRT2 * z0, Zy = d.unequal ? Zx / k : Zx;
@@ -813,6 +880,17 @@ const RF = (() => {
     d.physical = values => {
       const sub = cfg.sub, out = {};
       params.forEach((p, i) => {
+        if (p.kind === 'K') {
+          // width and gap for the even/odd impedances, length for 90° of the average of the two modes at f0
+          const k = values[i], Ze = z0 * Math.sqrt((1 + k) / (1 - k)), Zo = z0 * Math.sqrt((1 - k) / (1 + k));
+          const tp = { h: cfg.tech === 'ms' ? sub.h : sub.b, t: sub.t, er: sub.er, tand: sub.tand, rho: RHO_CU, rough: 0, f: f0 / 1e9 };
+          const s = TLlib().synthesize(cfg.tech === 'ms' ? 'cms' : 'csl', tp, { Ze, Zo, deg: 90 });
+          if (!s.ok) { out[i] = { K: true, ok: false, Ze, Zo, k }; return; }
+          const m = clModes(cfg.tech, sub, s.W, s.S, f0);
+          out[i] = { K: true, ok: true, exact: s.exact, k, W: s.W, S: s.S, len: s.L * 1e-3, lamG: 4 * s.L * 1e-3, Ze, Zo, Zeb: m.Ze, Zob: m.Zo, eeE: m.eeE, eeO: m.eeO,
+            lossDbPerM: 8.686 * (m.aE + m.aO) / 2, aE: m.aE, aO: m.aO, Z: Math.sqrt(Ze * Zo) };
+          return;
+        }
         if (p.kind !== 'Z') return;
         const s = cfg.tech === 'ms' ? msSynth(values[i], sub.h, sub.t, sub.er) : slSynth(values[i], sub.b, sub.t, sub.er);
         const mdl = lineModel(Object.assign({ kind: cfg.tech }, sub), s.W, values[i], s.eeff);
@@ -829,6 +907,12 @@ const RF = (() => {
         L: (a, b, i) => els.push({ t: 'L', a, b, p: i, v: values[i] * (jit ? jit('L') : 1), q: opts.real ? parts.qL : 0 }),
         C: (a, b, i) => els.push({ t: 'C', a, b, p: i, v: values[i] * (jit ? jit('C') : 1), q: opts.real ? parts.qC : 0 }),
         R: (a, b, i) => els.push({ t: 'R', a, b, p: i, v: values[i] * (jit ? jit('R') : 1) }),
+        CL: (nodes, i) => {
+          const ph0 = opts.real && opts.phys ? opts.phys[i] : null;
+          if (!ph0 || !ph0.ok) { const el = clElement(nodes, { ideal: true, k: values[i], z0, th0: Math.PI / 2, f0 }); el.p = i; els.push(el); return; }
+          const sub = opts.mc ? Object.assign({}, cfg.sub, { er: opts.mc.er }) : cfg.sub, W = ph0.W * (opts.mc ? opts.mc.wScale : 1), S = ph0.S + (ph0.W - W);   // wider tracks eat into the gap
+          const el = clElement(nodes, { tech: cfg.tech, sub, W, S: Math.max(S, 0.01), len: ph0.len + (ph0.dL || 0) }); el.p = i; els.push(el);
+        },
         TL: (a, b, i, theta) => {
           if (!opts.real || !opts.phys) { els.push({ t: 'TL', a, b, p: i, z: values[i], th0: rad(theta), f0 }); return; }
           const ph0 = opts.phys[i], len = theta / 360 * ph0.lamG + (ph0.dL || 0);
@@ -847,13 +931,13 @@ const RF = (() => {
     // per-line length change that cancels the junctions (metres), for a given set of physical lines
     d.jcorr = phys => {
       if (cfg.tech !== 'ms' || !d.jspec || lumped) return null;
-      const els = []; const add = { L() {}, C() {}, R() {}, TL: (a, b, i, theta) => { const ph0 = phys[i]; els.push({ t: 'TL', a, b, p: i, z: ph0.Z, len: theta / 360 * ph0.lamG, m: ph0.mdl }); } };
+      const els = []; const add = { L() {}, C() {}, R() {}, CL() {}, TL: (a, b, i, theta) => { const ph0 = phys[i]; els.push({ t: 'TL', a, b, p: i, z: ph0.Z, len: theta / 360 * ph0.lamG, m: ph0.mdl }); } };
       structure(add);
       return junctionCorrection(els, d.jspec(els), cfg.sub, msSynth(z0, cfg.sub.h, cfg.sub.t, cfg.sub.er).W, d.f0, params.length);
     };
     d.round = values => values.map((v, i) => {
       const k = params[i].kind, parts = cfg.parts || {};
-      return k === 'R' ? roundE(v, parts.rSeries || 'E24') : k === 'Z' ? v : roundE(v, parts.lcSeries || 'E24');
+      return k === 'R' ? roundE(v, parts.rSeries || 'E24') : (k === 'Z' || k === 'K') ? v : roundE(v, parts.lcSeries || 'E24');
     });
     return d;
   }
@@ -899,7 +983,7 @@ const RF = (() => {
     for (let pass = 0; pass < 4; pass++) {
       let improved = false;
       d.params.forEach((p, i) => {
-        if (p.kind === 'Z') return;
+        if (p.kind === 'Z' || p.kind === 'K') return;
         const series = p.kind === 'R' ? (parts.rSeries || 'E24') : (parts.lcSeries || 'E24');
         const base = cur[i];
         for (const k of [-2, -1, 1, 2]) {
@@ -929,7 +1013,7 @@ const RF = (() => {
     return { yield: pass / runs, p95, runs };
   }
 
-  return { teeParams, teeY, parseTouchstone, blPrototype, blNetIdeal, stepE, refineRounded, monteCarlo, C0, simulate, dB, ph, wrap, figures, violation, bandSummary, linspace, makeDE, golden, rng,
+  return { clY, clModes, clElement, tandemNet, teeParams, teeY, parseTouchstone, blPrototype, blNetIdeal, stepE, refineRounded, monteCarlo, C0, simulate, dB, ph, wrap, figures, violation, bandSummary, linspace, makeDE, golden, rng,
     msAnalyze, msSynth, msEeffF, slExact, slAnalyze, slSynth, lineModel, lineEeff, lineAlpha,
     wilkPrototype, wilkNetIdeal, roundE, SERIES, makeDesign, makeOptimiser };
 })();

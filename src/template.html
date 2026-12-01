@@ -328,6 +328,7 @@ html.printing * { -webkit-print-color-adjust: exact; print-color-adjust: exact; 
       <option value="ratrace-ms-1-1-1-650-700-M-50-15-a-4p4-0p02-1p6-1p6-0p035-0p15-E24-E24-40-500-5-5-1-0p2-10-0-2-star">675 MHz rat-race, FR4 1.6 mm</option>
       <option value="wilkinson-ms-1-1-1-2p4-2p5-G-50-15-a-4p4-0p02-1p6-1p6-0p035-0p15-E24-E24-40-500-5-5-1-0p2-10-0-4-tree">2.4 GHz Wi-Fi 4-way splitter (tree), FR4 1.6 mm</option>
       <option value="wilkinson-ms-1-1-1-0p95-1p05-G-50-15-a-4p4-0p02-1p6-1p6-0p035-0p15-E24-E24-40-500-5-5-1-0p2-10-3-2-star">1 GHz Wilkinson with a 3 dB unequal split</option>
+      <option value="coupled-ms-1-1-1-2p3-2p7-G-50-15-a-4p4-0p02-1p6-1p6-0p035-0p15-E24-E24-40-500-5-5-1-0p2-10-0-2-star-c-10-1">2.5 GHz 10 dB coupler (signal sampler), FR4 1.6 mm</option>
       </optgroup>
     </select>
   </label>
@@ -338,6 +339,7 @@ html.printing * { -webkit-print-color-adjust: exact; print-color-adjust: exact; 
       <label><input type="radio" name="circuit" id="c-wilk" value="wilkinson" checked><span><b>Wilkinson divider</b><small>Splits power in two, same phase, outputs isolated</small></span></label>
       <label><input type="radio" name="circuit" id="c-bl" value="branchline"><span><b>Branch-line hybrid, 90°</b><small>Two equal outputs, 90° apart (quadrature)</small></span></label>
       <label><input type="radio" name="circuit" id="c-rr" value="ratrace"><span><b>Rat-race hybrid, 180°</b><small>Sum and difference ports, outputs 0° or 180° apart</small></span></label>
+      <label><input type="radio" name="circuit" id="c-cl" value="coupled"><span><b>Coupled-line coupler, 90°</b><small>Two lines side by side. Any coupling; 3 dB uses sections in tandem. Wide band</small></span></label>
     </div>
   </fieldset>
 
@@ -376,6 +378,15 @@ html.printing * { -webkit-print-color-adjust: exact; print-color-adjust: exact; 
       </div>
     </div>
     <p class="hint" id="ways-hint"></p>
+  </div>
+
+  <div class="fld" id="row-coup">
+    <label for="coup">Coupling</label>
+    <div class="unit" style="max-width:150px"><input type="number" id="coup" value="3" min="1" max="30" step="0.5"><span>dB</span></div>
+    <div class="hint" id="coup-hint"></div>
+    <label for="imbT" style="margin-top:10px">Allowed imbalance</label>
+    <div class="unit" style="max-width:150px"><input type="number" id="imbT" value="1" min="0.1" max="6" step="0.1"><span>dB</span></div>
+    <div class="hint">How far the split may drift from the coupling you asked for, anywhere in the band. A wide band needs more room: tandem sections over an octave or more usually manage ±0.5 to ±1 dB.</div>
   </div>
 
   <div class="fld" id="row-split">

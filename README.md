@@ -13,8 +13,11 @@ Built by Mohamed Bucheeri, Communications and Networks Engineering, Bahrain Poly
 | Wilkinson power divider, 1, 2 or 3 sections | L and C parts, microstrip, stripline |
 | Branch-line 90° hybrid, 1, 2 or 3 sections (2, 3 or 4 branches) | L and C parts, microstrip, stripline |
 | Rat-race 180° hybrid | L and C parts, microstrip, stripline |
+| Coupled-line 90° coupler, any coupling (1–30 dB), 1 section or 2–3 sections in tandem | microstrip, stripline |
 
-All three also take an **unequal power split** (for example output 1 gets 3 dB more than output 2), from −10 to +10 dB, as a single-section design.
+The coupled-line coupler finds the width and gap of each section (Kirschning–Jansen / Cohn), uses Shelton's tandem connection so a 3 dB hybrid can be made from looser, etchable sections, and picks the coupling per section that gives the best balance across your band (equal ripple). Its board model uses the full even/odd-mode coupled-line 4-port with dispersion and loss, and the Qucs-S files use MCOUPLED (microstrip) or CTLIN. There is no board layout export for it; draw it from the width, gap and length.
+
+The Wilkinson, branch-line and rat-race also take an **unequal power split** (for example output 1 gets 3 dB more than output 2), from −10 to +10 dB, as a single-section design.
 
 For each design it shows:
 
@@ -26,7 +29,7 @@ For each design it shows:
 - **Take the copper to your PCB tool:** export the board layout for EasyEDA (Standard JSON with the copper as solid filled regions on the top layer), as DXF (R12, mm; COPPER, RESISTORS, JUMPER and NOTES layers) for EasyEDA, Altium or KiCad, or as a KiCad footprint (.kicad_mod) with filled copper, a pad per port, a net tie and the resistor sites marked.
 - **Only have a 2-port VNA?** A planner lists every port pair to measure (which VNA port goes where, which ports get a 50 Ω load), takes one .s2p per pair (reversed cables allowed, grids interpolated), merges them into the full N-port and compares it with the design.
 - **Save the simulated results:** Touchstone 1.1 (.s2p to .s9p) of the board or ideal response, 401 points, with the port map in the header.
-- **Start from an example:** one-click ready-made designs (10–30 MHz L-C Wilkinson, 2.5 GHz 3-section branch-line, 675 MHz rat-race, 2.4 GHz 4-way tree, 3 dB unequal Wilkinson), all meeting a 15 dB target.
+- **Start from an example:** one-click ready-made designs (10–30 MHz L-C Wilkinson, 2.5 GHz 3-section branch-line, 675 MHz rat-race, 2.4 GHz 4-way tree, 3 dB unequal Wilkinson, 2.5 GHz 10 dB coupler), all meeting a 15 dB target. Pick “My own design” to type your own values; the menu switches back to it as soon as you change one.
 - **N-way Wilkinson (3 to 8 outputs):** the textbook star (N arms of Z₀·√N, resistors of Z₀ to one centre point) or a tree of 2-way stages that lies flat on a PCB. Odd counts use an unequal stage; short paths get Z₀ phase-matching lines. Every output pair is checked for isolation, plus amplitude and phase spread. Lumped or lines, with schematic, Qucs-S export, tolerance analysis and a to-scale board preview (the star shows its centre-point jumper; the tree equalises the 50 Ω track length to every output).
 - **Line calculator:** a second tool for microstrip, coupled microstrip, stripline and coupled stripline. Analyze (W, S, L to Z even, Z odd, effective εr, delay, losses, Zdiff) and synthesize (impedances to W, S, L), using the same published models as the KiCad PCB calculator. A coupling-in-dB helper fills Z even and Z odd, with an 8.34 dB button for each half of a 3 dB tandem.
 - **What if? tab:** a slider for every part and track (−50% to +50%), plus one that moves all L and C or all line lengths together. The design and the changed version are drawn on top of each other, with a plain explanation of why that part matters and what changed in your band.
@@ -61,10 +64,11 @@ Everything runs in the browser. No server, no install.
 - Steer's 400 MHz lumped Wilkinson: 28.13 nH, 5.627 pF, 100 Ω.
 - Three-branch coupler closed form at f₀: perfect match and isolation, 3.01 dB to each output, 90° apart.
 - A 10–30 MHz lumped Wilkinson built in Multisim, matching the calculator's AC sweep.
+- Qucs-S (qucsator) for the exported files: ideal coupled lines (CTLIN) match exactly; microstrip MCOUPLED boards within |ΔS| 0.02, MTEE/MLIN boards within 0.002.
 
 ## Limits
 
-Pads, vias, T-junctions, bends, the connector launch and part self-resonance are not modelled. Treat the result as a strong first design and confirm it in Qucs-S, Multisim or an EM simulator before ordering boards.
+Pads, vias, bends, the connector launch, crossover jumpers and part self-resonance are not modelled (microstrip T-junctions are, when that option is on). Coupled-line widths and gaps come from quasi-static formulas; on real boards the coupling is often 1–2 dB stronger, so check one section in an EM simulator. Treat the result as a strong first design and confirm it in Qucs-S, Multisim or an EM simulator before ordering boards.
 
 ## Editing the code
 
@@ -80,6 +84,8 @@ After editing, run `python3 src/build.py` to regenerate `index.html`.
 
 - S. B. Cohn, "A Class of Broadband Three-Port TEM-Mode Hybrids", IEEE Trans. MTT, vol. 16, no. 2, 1968.
 - D. M. Pozar, *Microwave Engineering*, 4th ed.
+- J. P. Shelton, J. Wolfe and R. Van Wagoner, "Tandem Couplers and Phase Shifters for Multi-Octave Bandwidth", *Microwaves*, April 1965.
+- M. Kirschning and R. H. Jansen, coupled microstrip (1984); S. B. Cohn, coupled stripline (1955).
 - E. Hammerstad and Ø. Jensen (1980); M. Kirschning and R. H. Jansen (1982), as given in the [Qucs technical papers](https://qucs.sourceforge.net/tech/node75.html).
 - M. Steer, [Wilkinson combiner and divider](https://eng.libretexts.org/Bookshelves/Electrical_Engineering/Electronics/Fundamentals_of_Microwave_and_RF_Design_(Steer)/09:_Passive_Components/9.10:_Wilkinson_Combiner_and_Divider).
 - [Microwaves101, multistage Wilkinsons](https://www.microwaves101.com/encyclopedias/multistage-wilkinsons).
