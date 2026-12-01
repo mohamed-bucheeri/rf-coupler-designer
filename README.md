@@ -6,6 +6,8 @@ A browser calculator that designs RF power dividers and hybrid couplers for the 
 
 Built by Mohamed Bucheeri, Communications and Networks Engineering, Bahrain Polytechnic.
 
+Useful if you are looking for a: Wilkinson power divider / power splitter calculator, branch-line or quadrature (90°) hybrid coupler calculator, rat-race (180°) hybrid calculator, coupled-line or tandem directional coupler calculator, microstrip and stripline width calculator, or an RF design tool that exports to Qucs-S, EasyEDA and KiCad.
+
 ## What it designs
 
 | Circuit | Built with |
