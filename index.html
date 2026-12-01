@@ -2454,6 +2454,97 @@ ${diag}
     return { svg: `<svg viewBox="${vb.join(' ')}" role="img" aria-label="Board layout, to scale">${g}</svg>`, size: [x1 - x0, y1 - y0], w50: Lo.w50, narrow };
   }
 
+
+  /* ---------- layout export: DXF and KiCad footprint, from the same shapes as the preview ---------- */
+  // Each track becomes one closed outline: the centreline offset by half the width on each side,
+  // mitred at bends and squared off at the ends (like the preview's square line caps).
+  function outline(pts, W) {
+    const P = pts.filter((p, i) => i === 0 || Math.hypot(p[0] - pts[i - 1][0], p[1] - pts[i - 1][1]) > 1e-9);
+    if (P.length < 2) return null;
+    const n = P.length, h = W / 2;
+    const dir = i => { const a = P[i], b = P[i + 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]); return [(b[0] - a[0]) / L, (b[1] - a[1]) / L]; };
+    const d0 = dir(0), dn = dir(n - 2), Q = P.map(p => p.slice());
+    Q[0] = [P[0][0] - d0[0] * h, P[0][1] - d0[1] * h]; Q[n - 1] = [P[n - 1][0] + dn[0] * h, P[n - 1][1] + dn[1] * h];
+    const L = [], R = [];
+    for (let i = 0; i < n; i++) {
+      let nx, ny, s = 1;
+      if (i === 0 || i === n - 1) { const d = i ? dn : d0; nx = -d[1]; ny = d[0]; }
+      else {
+        const a = dir(i - 1), b = dir(i), na = [-a[1], a[0]], nb = [-b[1], b[0]];
+        let mx = na[0] + nb[0], my = na[1] + nb[1]; const ml = Math.hypot(mx, my);
+        if (ml < 1e-9) { mx = na[0]; my = na[1]; } else { mx /= ml; my /= ml; }
+        s = 1 / Math.max(mx * na[0] + my * na[1], 0.25); nx = mx; ny = my;
+      }
+      L.push([Q[i][0] + nx * h * s, Q[i][1] + ny * h * s]); R.push([Q[i][0] - nx * h * s, Q[i][1] - ny * h * s]);
+    }
+    return L.concat(R.reverse());
+  }
+  function layoutShapes() {
+    st.layoutNote = '';
+    const Lo = boardLayout(), copper = [], jumpers = [], sites = [];
+    Lo.tr.forEach(t => { const o = outline(t.pts, t.W); if (o) copper.push({ pts: o, des: t.des }); });
+    Lo.arcs.forEach(a => {
+      const k = Math.max(8, Math.ceil(Math.abs(a.a1 - a.a0) / (Math.PI / 90))), c = Array.from({ length: k + 1 }, (_, i) => { const t = a.a0 + (a.a1 - a.a0) * i / k; return [a.R * Math.cos(t), a.R * Math.sin(t)]; });
+      if (a.jumper) jumpers.push(c); else { const o = outline(c, a.W); if (o) copper.push({ pts: o, des: a.des }); }
+    });
+    Lo.res.forEach(r => {
+      const y = r.y || 0, an = (r.ang || 0) * Math.PI / 180, ca = Math.cos(an), sa = Math.sin(an), hw = 0.4, hl = r.len / 2 + 0.15;
+      const rot = ([u2, v]) => [r.x + u2 * ca - v * sa, y + u2 * sa + v * ca];
+      sites.push({ des: r.des, v: r.v, pts: [[-hw, -hl], [hw, -hl], [hw, hl], [-hw, hl]].map(rot), at: [r.x, y], ang: r.ang || 0, len: r.len });
+    });
+    // port pads: a square of the feed width at the very end of each feed
+    const ports = Lo.ports.map(p => {
+      const t = Lo.tr.find(tt => tt.kind === 'feed' && tt.pts[tt.pts.length - 1][0] === p.x && tt.pts[tt.pts.length - 1][1] === p.y);
+      const a = t.pts[t.pts.length - 2], dx = p.x - a[0], dy = p.y - a[1], Ln = Math.hypot(dx, dy) || 1;
+      return { name: p.name, x: p.x - dx / Ln * Lo.w50 / 2, y: p.y - dy / Ln * Lo.w50 / 2, s: Lo.w50, ang: Math.atan2(dy, dx) * 180 / Math.PI };
+    });
+    const all = copper.flatMap(c => c.pts), x0 = Math.min(...all.map(p => p[0])), x1 = Math.max(...all.map(p => p[0])), y0 = Math.min(...all.map(p => p[1])), y1 = Math.max(...all.map(p => p[1]));
+    return { copper, jumpers, sites, ports, box: [x0, y0, x1, y1], w50: Lo.w50 };
+  }
+  const fmtN = v => (Math.abs(v) < 5e-7 ? 0 : v).toFixed(6).replace(/\.?0+$/, '');
+  function slugOf() { return title().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, ''); }
+  // DXF R12 (AC1009): the oldest, most widely read flavour. Millimetres, y up, origin at the copper's lower-left corner.
+  function layoutDxf() {
+    const S = layoutShapes(), [x0, y0, , y1] = S.box, X = p => fmtN(p[0] - x0), Y = p => fmtN(y1 - p[1]), o = [];
+    const g = (c, v) => o.push(String(c), String(v));
+    const poly = (pts, layer, closed) => { g(0, 'POLYLINE'); g(8, layer); g(66, 1); g(70, closed ? 1 : 0); g(10, 0); g(20, 0); g(30, 0); pts.forEach(p => { g(0, 'VERTEX'); g(8, layer); g(10, X(p)); g(20, Y(p)); g(30, 0); }); g(0, 'SEQEND'); g(8, layer); };
+    const text = (p, s, h, layer) => { g(0, 'TEXT'); g(8, layer); g(10, X(p)); g(20, Y(p)); g(30, 0); g(40, fmtN(h)); g(1, s.replace(/[^\x20-\x7e]/g, '?')); };
+    g(999, `RF Coupler Designer: ${title()}`.replace(/[^\x20-\x7e]/g, '?'));
+    g(0, 'SECTION'); g(2, 'HEADER'); g(9, '$ACADVER'); g(1, 'AC1009'); g(9, '$INSUNITS'); g(70, 4); g(9, '$MEASUREMENT'); g(70, 1); g(0, 'ENDSEC');
+    g(0, 'SECTION'); g(2, 'TABLES');
+    g(0, 'TABLE'); g(2, 'LTYPE'); g(70, 1); g(0, 'LTYPE'); g(2, 'CONTINUOUS'); g(70, 0); g(3, 'Solid line'); g(72, 65); g(73, 0); g(40, 0); g(0, 'ENDTAB');
+    const layers = [['COPPER', 1], ['RESISTORS', 5], ['JUMPER', 6], ['NOTES', 7]];
+    g(0, 'TABLE'); g(2, 'LAYER'); g(70, layers.length); layers.forEach(([n, c]) => { g(0, 'LAYER'); g(2, n); g(70, 0); g(62, c); g(6, 'CONTINUOUS'); }); g(0, 'ENDTAB');
+    g(0, 'ENDSEC');
+    g(0, 'SECTION'); g(2, 'ENTITIES');
+    S.copper.forEach(c => poly(c.pts, 'COPPER', true));
+    S.sites.forEach(r => { poly(r.pts, 'RESISTORS', true); text([r.at[0] + 0.6, r.at[1]], r.des + (r.v ? ' ' + fmtR(r.v).replace('Ω', 'ohm') : ''), 0.8, 'RESISTORS'); });
+    S.jumpers.forEach(j => poly(j, 'JUMPER', false));
+    S.ports.forEach(p => text([p.x, p.y - S.w50], p.name, 1.0, 'NOTES'));
+    g(0, 'ENDSEC'); g(0, 'EOF');
+    return { name: slugOf() + '_layout.dxf', text: o.join('\n') + '\n' };
+  }
+  // KiCad footprint (format 20221018, opens in KiCad 7, 8 and 9). Copper as filled polygons on F.Cu,
+  // one pad per port, and a net tie over those pads so the copper may join them.
+  function layoutKicad() {
+    const S = layoutShapes(), [x0, y0, x1, y1] = S.box, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, P = p => `(xy ${fmtN(p[0] - cx)} ${fmtN(p[1] - cy)})`;
+    const name = 'RFCD_' + slugOf(), q = s => '"' + String(s).replace(/["\\]/g, '') + '"', o = [];
+    const txt = (kind, val, at, layer, sz) => `  (fp_text ${kind} ${q(val)} (at ${fmtN(at[0] - cx)} ${fmtN(at[1] - cy)}) (layer ${q(layer)})\n    (effects (font (size ${sz} ${sz}) (thickness ${fmtN(sz * 0.15)})))\n  )`;
+    o.push(`(footprint ${q(name)} (version 20221018) (generator "rf_coupler_designer") (layer "F.Cu")`);
+    o.push(`  (descr ${q(`${title()}, ${band(st.cfg)}, made by RF Coupler Designer. Copper is drawn as filled polygons; place the 0603 resistors on the marked sites. ${shareUrl()}`.replace(/[^\x20-\x7e]/g, '-'))})`);
+    o.push('  (tags "RF coupler divider microstrip")', '  (attr smd)');
+    o.push(`  (net_tie_pad_groups ${q(S.ports.map((_, i) => i + 1).join(','))})`);
+    o.push(txt('reference', 'REF**', [cx, y0 - 2], 'F.SilkS', 1), txt('value', name, [cx, y1 + 2], 'F.Fab', 1));
+    S.copper.forEach(c => o.push(`  (fp_poly (pts ${c.pts.map(P).join(' ')}) (stroke (width 0) (type solid)) (fill solid) (layer "F.Cu"))`));
+    S.sites.forEach(r => { o.push(`  (fp_poly (pts ${r.pts.map(P).join(' ')}) (stroke (width 0.1) (type solid)) (fill none) (layer "F.Fab"))`); o.push(`  (fp_poly (pts ${r.pts.map(P).join(' ')}) (stroke (width 0.12) (type solid)) (fill none) (layer "F.SilkS"))`); o.push(txt('user', r.des, [r.at[0] + 1.2, r.at[1]], 'F.Fab', 0.6)); });
+    S.jumpers.forEach(j => { for (let i = 0; i + 1 < j.length; i += 2) o.push(`  (fp_line (start ${fmtN(j[i][0] - cx)} ${fmtN(j[i][1] - cy)}) (end ${fmtN(j[i + 1][0] - cx)} ${fmtN(j[i + 1][1] - cy)}) (stroke (width 0.15) (type solid)) (layer "Dwgs.User"))`); });
+    if (S.jumpers.length) o.push(txt('user', 'Jumper: centre point of the star', [cx, y1 + 3.5], 'Dwgs.User', 0.8));
+    S.ports.forEach((p, i) => { o.push(`  (pad "${i + 1}" smd rect (at ${fmtN(p.x - cx)} ${fmtN(p.y - cy)} ${fmtN(-p.ang)}) (size ${fmtN(p.s)} ${fmtN(p.s)}) (layers "F.Cu" "F.Mask"))`); o.push(txt('user', p.name, [p.x, p.y - p.s - 0.6], 'F.Fab', 0.8)); });
+    o.push(`  (fp_rect (start ${fmtN(x0 - cx - 0.5)} ${fmtN(y0 - cy - 0.5)}) (end ${fmtN(x1 - cx + 0.5)} ${fmtN(y1 - cy + 0.5)}) (stroke (width 0.05) (type solid)) (fill none) (layer "F.CrtYd"))`);
+    o.push(')');
+    return { name: name + '.kicad_mod', text: o.join('\n') + '\n' };
+  }
+
   /* ---------- schematic ---------- */
   function Sch() {
     const p = []; let W = 0, H = 0;
@@ -3019,7 +3110,11 @@ ${diag}
     ${d.lumped ? '' : (() => { st.layoutNote = ''; const L = layoutSvg(); return `<div class="blk"><h3>Board layout, to scale</h3>
       <p class="sub">Top view of the copper${cfg.tech === 'sl' ? ' on the inner layer' : ''}, drawn from the real widths and lengths. Hover a track for its numbers. Copper area about <b>${L.size[0].toFixed(1)} × ${L.size[1].toFixed(1)} mm</b>, plus connectors. Feed lines are ${num(cfg.z0)} Ω (${L.w50.toFixed(2)} mm).${L.narrow ? ' <b style="color:var(--bad)">Red tracks are narrower than your fab limit.</b>' : ''}</p>
       <div class="board">${L.svg}</div>
-      <p class="note">A preview, not a finished layout: folds are drawn square, ${d.circuit === 'wilkinson' ? 'resistors are 0603 chips, ' : ''}and junction and bend effects are not corrected. Mitre the corners and check the layout in an EM simulator before ordering.${st.layoutNote ? ' ' + st.layoutNote : ''}</p></div>`; })()}
+      <p class="note">A preview, not a finished layout: folds are drawn square, ${d.circuit === 'wilkinson' ? 'resistors are 0603 chips, ' : ''}and junction and bend effects are not corrected. Mitre the corners and check the layout in an EM simulator before ordering.${st.layoutNote ? ' ' + st.layoutNote : ''}</p>
+      <div class="noprint" style="margin-top:12px"><b style="font-size:14px">Take the copper to your PCB tool</b>
+        <p class="sub" style="margin:4px 0 8px">Exactly the copper drawn above, in millimetres${cfg.tech === 'sl' ? ' (it belongs on the inner layer)' : ''}. DXF works in EasyEDA, Altium, KiCad and most CAD tools: import the COPPER layer onto top copper, and use RESISTORS as a guide for where the chips go. The KiCad footprint has the copper, a pad at each port and the resistor sites marked, ready to drop onto a board.</p>
+        <div class="row"><button type="button" class="btn" id="lx-dxf">Download DXF</button><button type="button" class="btn" id="lc-dxf">Copy</button><button type="button" class="btn" id="lx-kicad">Download KiCad footprint (.kicad_mod)</button><button type="button" class="btn" id="lc-kicad">Copy</button></div>
+        <p class="hint" id="lx-msg" aria-live="polite" style="margin-top:6px"></p></div></div>`; })()}
     <div class="blk"><h3><span class="grow">${d.lumped ? 'Parts to buy' : 'Track sizes'}</span>${d.lumped ? `<label class="check"><input type="checkbox" id="showall" ${showAll ? 'checked' : ''}><span>Compare with formula values</span></label>` : ''}</h3>${partsTable()}</div>
     <div class="blk noprint"><h3>Open it in Qucs-S</h3>
       <p class="sub">A ready-to-run schematic with every part, the ports, an S-parameter sweep and a plot. Made for Qucs-S 26. ${d.lumped ? 'Parts are ideal (no Q losses).' : cfg.tech === 'ms' ? '“Ideal lines” checks the design itself; “Real board” uses microstrip lines on your substrate.' : 'Stripline is exported as ideal lines.'}</p>
@@ -3160,6 +3255,13 @@ ${diag}
         try { navigator.clipboard.writeText(f.text).then(() => { msg.textContent = `Copied. Paste into a text file and save it as ${f.name}.`; }, () => { msg.textContent = 'Copy blocked here. Use Download on the GitHub site.'; }); }
         catch (e) { msg.textContent = 'Copy blocked here. Use Download on the GitHub site.'; } });
     });
+    [['dxf', layoutDxf], ['kicad', layoutKicad]].forEach(([k, fn]) => {
+      const dl = $('lx-' + k), cp = $('lc-' + k), msg = $('lx-msg');
+      if (dl) dl.addEventListener('click', () => { const f = fn(); saveText(f.name, f.text, msg); });
+      if (cp) cp.addEventListener('click', () => { const f = fn();
+        try { navigator.clipboard.writeText(f.text).then(() => { msg.textContent = `Copied. Paste into a text file and save it as ${f.name}.`; }, () => { msg.textContent = 'Copy blocked here. Use Download on the GitHub site.'; }); }
+        catch (e) { msg.textContent = 'Copy blocked here. Use Download on the GitHub site.'; } });
+    });
     ['board', 'ideal'].forEach(k => {
       const dl = $('tx-' + k), cp = $('tc-' + k), msg = $('tx-msg');
       if (dl) dl.addEventListener('click', () => { const f = touchstone(k); saveText(f.name, f.text, msg); });
@@ -3197,7 +3299,7 @@ ${diag}
   if (!applyLink(location.hash.slice(1))) loadForm();
   syncForm(); writeHash(); compute();
   window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (h !== linkCode() && applyLink(h)) { syncForm(); saveForm(); compute(); } });
-  window.__rf = { get st() { return st; }, compute, qucsSch: k => qucsSch(k), touchstone: k => touchstone(k), mergePairs: () => mergePairs() };
+  window.__rf = { get st() { return st; }, compute, qucsSch: k => qucsSch(k), touchstone: k => touchstone(k), mergePairs: () => mergePairs(), layoutDxf: () => layoutDxf(), layoutKicad: () => layoutKicad() };
 })();
 
 </script>
