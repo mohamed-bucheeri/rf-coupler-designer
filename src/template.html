@@ -422,6 +422,10 @@ html.printing * { -webkit-print-color-adjust: exact; print-color-adjust: exact; 
       <label class="mini">Copper thickness (mm)<input type="number" id="t" value="0.035" min="0" step="any"></label>
     </div>
     <label class="mini">Narrowest track your fab can make (mm)<input type="number" id="wmin" value="0.15" min="0.01" step="any"></label>
+    <label class="mini" id="lab-jx">T-junctions (microstrip)<select id="jx">
+      <option value="c" selected>Include them and correct the lengths</option>
+      <option value="m">Include them, keep textbook lengths</option>
+      <option value="o">Ignore them</option></select></label>
   </div>
 
   <details class="adv">

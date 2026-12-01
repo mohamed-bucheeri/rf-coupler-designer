@@ -32,7 +32,7 @@
     return {
       circuit: radio('circuit'), tech: radio('tech'), f1: val('f1') * mult, f2: val('f2') * mult, z0: val('z0'),
       sections: ((nways() > 2 ? 0 : val('split') || 0) !== 0 && radio('circuit') !== 'ratrace') || (nways() > 2 && radio('topo') === 'star') ? 1 : +radio('sections'), cells: +radio('cells'), optimise: $('opt').checked,
-      split: nways() > 2 ? 0 : val('split') || 0, ways: nways(), topo: radio('topo'),
+      split: nways() > 2 ? 0 : val('split') || 0, ways: nways(), topo: radio('topo'), jx: $('jx').value || 'c',
       spec: { rl: val('spec'), imb: 0.5, ph: 5, split: nways() > 2 ? 0 : val('split') || 0 },
       sub: { er: val('er'), tand: val('tand'), h: val('h'), b: val('b'), t: val('t'), wmin: val('wmin') },
       parts: { lcSeries: $('lcSeries').value, rSeries: $('rSeries').value, qL: val('qL'), qC: val('qC') },
@@ -75,14 +75,14 @@
     const lock = uneq || (W > 2 && star);
     document.querySelectorAll('input[name=sections]').forEach(e => { e.disabled = lock; });
     $('row-sections').style.opacity = lock ? .55 : '';
-    $('grp-lumped').hidden = !lumped; $('grp-board').hidden = lumped;
+    $('grp-lumped').hidden = !lumped; $('grp-board').hidden = lumped; $('lab-jx').hidden = radio('tech') !== 'ms';
     if (W > 2 && star) { $('sec-hint').textContent = 'The star uses one section in this version. For a wider band, use the tree with 2 or 3 sections.'; return; }
     if (W > 2) { $('sec-hint').textContent = 'Sections of each equal 2-way stage. Uneven stages (for odd numbers of outputs) use one section.'; return; }
     if (uneq && circuit !== 'ratrace') { $('sec-hint').textContent = 'An unequal split uses one section in this version.'; return; }
     $('sec-hint').textContent = circuit === 'branchline'
       ? 'Sections along each through line. 1 is the classic 4-arm square (2 branches), 2 adds a third branch, 3 a fourth. More sections cover a wider band but need very thin, high-impedance branches.'
       : 'More sections cover a wider band, with more parts and a little more loss.';
-    $('grp-lumped').hidden = !lumped; $('grp-board').hidden = lumped;
+    $('grp-lumped').hidden = !lumped; $('grp-board').hidden = lumped; $('lab-jx').hidden = radio('tech') !== 'ms';
     $('lab-h').hidden = tech !== 'ms'; $('lab-b').hidden = tech !== 'sl'; $('row-preset').hidden = tech !== 'ms';
     document.querySelectorAll('[data-l]').forEach(e => e.hidden = !lumped);
     document.querySelectorAll('[data-d]').forEach(e => e.hidden = lumped);
@@ -108,7 +108,7 @@
   /* ---------- shareable links: the whole form in the address (#d-...) ---------- */
   // Fixed order. Radios by name, the rest by id. Only letters, digits and hyphens, so the link
   // survives everywhere (dots become "p": 2.5 -> 2p5).
-  const LINK = ['r:circuit', 'r:tech', 'r:sections', 'r:cells', 'opt', 'f1', 'f2', 'funit', 'z0', 'spec', 'preset', 'er', 'tand', 'h', 'b', 't', 'wmin', 'lcSeries', 'rSeries', 'qL', 'qC', 'tolL', 'tolC', 'tolR', 'tolEr', 'tolW', 'split', 'ways', 'r:topo'];
+  const LINK = ['r:circuit', 'r:tech', 'r:sections', 'r:cells', 'opt', 'f1', 'f2', 'funit', 'z0', 'spec', 'preset', 'er', 'tand', 'h', 'b', 't', 'wmin', 'lcSeries', 'rSeries', 'qL', 'qC', 'tolL', 'tolC', 'tolR', 'tolEr', 'tolW', 'split', 'ways', 'r:topo', 'jx'];
   const SITE = 'https://mohamed-bucheeri.github.io/rf-coupler-designer/';
   const PRE = { 'fr4-16': 'a', 'fr4-08': 'b', jlc4: 'c', ro4350: 'd', custom: 'e' };
   const enc = v => String(v).trim().replace(/^-/, 'm').replace(/\./g, 'p').replace(/[^A-Za-z0-9]/g, '');
@@ -235,13 +235,50 @@
   // Every part is placed on a grid. Each pin gets a short wire carrying the name of its net;
   // wires with the same label are connected in Qucs-S, so no long wiring is needed.
   // Ideal lines use TLIN, whose length is in air: a quarter-wave is c / (4·f0).
+
+  /* T-junctions (MTEE) in the Qucs-S board schematic. MTEE pins: 1 at (−30, 0), 2 at (30, 0), 3 at (0, 30), mirrored
+     to (0, −30). The terminal that stayed on the junction node sits on that node; the body goes on the free side and
+     the other two pins take the arms by where their far ends are. Returns extra node positions, the parts and the
+     direction used at each kept node. */
+  function placeTees(net, pos, loopEl) {
+    const tees = net.els.filter(e => e.t === 'NP' && e.kind === 'tee'), owner = {}, extra = {}, parts = [], usedAt = [];
+    tees.forEach(e => e.nodes.forEach((t, k) => { if (k !== e.keep) owner[t] = e.nodes[e.keep]; }));
+    const at = n => pos[n] || pos[owner[n]];
+    const far = (el, n) => at(el.a === n ? el.b : el.a);
+    tees.forEach(e => {
+      const n0 = e.nodes[e.keep], P = pos[n0], W = e.W;
+      let C, mirror, W1, W2;
+      if (e.keep === 2) {
+        const s2 = e.armEls[2], o = s2 && far(s2, n0), up = !(o && o[1] < P[1]);
+        C = [P[0], P[1] + (up ? -30 : 30)]; mirror = up ? 0 : 1; usedAt.push([n0, up ? 'U' : 'D']);
+        const [e0, e1] = [e.armEls[0], e.armEls[1]], o0 = far(e0, e.nodes[0]), o1 = far(e1, e.nodes[1]);
+        let left0;
+        if (e0 === loopEl || e1 === loopEl) { const nl = e0 === loopEl ? o1 : o0, loopLeft = nl[0] > P[0]; left0 = (e0 === loopEl) === loopLeft; }
+        else if ((o0[0] - P[0]) * (o1[0] - P[0]) < 0) left0 = o0[0] < o1[0];
+        else left0 = o0[1] <= o1[1];
+        const [kl, kr] = left0 ? [0, 1] : [1, 0];
+        extra[e.nodes[kl]] = [C[0] - 30, C[1]]; extra[e.nodes[kr]] = [C[0] + 30, C[1]]; W1 = W[kl]; W2 = W[kr];
+      } else {
+        const ko = 1 - e.keep, oo = far(e.armEls[ko], e.nodes[ko]), right = oo[0] > P[0];
+        C = [P[0] + (right ? 30 : -30), P[1]]; usedAt.push([n0, right ? 'R' : 'L']);
+        extra[e.nodes[ko]] = [P[0] + (right ? 60 : -60), P[1]];
+        W1 = right ? W[e.keep] : W[ko]; W2 = right ? W[ko] : W[e.keep];
+        const o2 = far(e.armEls[2], e.nodes[2]), down = o2[1] > P[1]; mirror = down ? 0 : 1;
+        extra[e.nodes[2]] = [C[0], C[1] + (down ? 30 : -30)];
+      }
+      const qn = v => parseFloat(v.toPrecision(6));
+      parts.push(`<MTEE MS{N} 1 ${C[0]} ${C[1]} -26 ${mirror ? 20 : -100} ${mirror} 0 "Subst1" 1 "${qn(W1)} mm" 1 "${qn(W2)} mm" 1 "${qn(W[2])} mm" 1 "Hammerstad" 0 "Kirschning" 0 "26.85" 0 "showNumbers" 0>`);
+    });
+    return { extra, parts, usedAt };
+  }
+
   function qucsSch(kind) {
     const { d, cfg } = st, f0 = d.f0, C0 = RF.C0, board = kind === 'board';
     const net = board ? d.build(st.use, { real: true, phys: st.phys }) : d.build(st.use);
     const q = v => parseFloat(v.toPrecision(6)), r10 = v => Math.round(v / 10) * 10;
     const unit = (v, k) => k === 'L' ? (v < 1e-6 ? q(v * 1e9) + ' nH' : q(v * 1e6) + ' uH') : k === 'C' ? (v < 1e-9 ? q(v * 1e12) + ' pF' : q(v * 1e9) + ' nF') : q(v) + ' Ohm';
     const portNames = d.ways > 2 ? ['IN'].concat(Array.from({ length: d.ways }, (_, j) => 'OUT' + (j + 1))) : d.circuit === 'wilkinson' ? ['IN', 'OUT1', 'OUT2'] : d.circuit === 'branchline' ? ['IN', 'THROUGH', 'COUPLED', 'ISOLATED'] : ['SUM', 'OUT_A', 'OUT_B', 'DIFF'];
-    const series = net.els.filter(e => e.a && e.b), shunts = net.els.filter(e => !e.a || !e.b);
+    const series = net.els.filter(e => e.a && e.b), shunts = net.els.filter(e => e.t !== 'NP' && (!e.a || !e.b));
     const pos = {}, portDir = {}, shuntPref = {}, m = d.m || 1;
     let loopEl = null, loopY = 0;
     // 1. where the main nodes go
@@ -262,8 +299,13 @@
       const A = d.lumped ? 150 * m : 220, y = 300, order = [2, 1, 3, 4];
       order.forEach((n, i) => { pos[n] = [240 + i * A, y]; shuntPref[n] = ['U', 'D']; });
       portDir[2] = 'L'; portDir[4] = 'R'; portDir[1] = 'D'; portDir[3] = 'D';
-      loopEl = series.find(e => (e.a === 4 && e.b === 2) || (e.a === 2 && e.b === 4)); loopY = y + 300;
+      // the 3λ/4 arm runs round underneath; with T-junctions its ends sit on junction pins, so look through them
+      const own = {}; net.els.filter(e => e.t === 'NP').forEach(e => e.nodes.forEach((t, k) => { if (k !== e.keep) own[t] = e.nodes[e.keep]; }));
+      const og = x => own[x] || x;
+      loopEl = series.find(e => (og(e.a) === 4 && og(e.b) === 2) || (og(e.a) === 2 && og(e.b) === 4)); loopY = y + 300;
     }
+    // T-junctions (microstrip board only): extra node positions and MTEE parts
+    const TJ = placeTees(net, pos, loopEl); Object.assign(pos, TJ.extra);
     // 2. nodes inside an arm (lumped cells): spread evenly along the chain between two placed nodes
     const adj = {}; series.forEach(e => { if (e === loopEl) return; (adj[e.a] = adj[e.a] || []).push(e.b); (adj[e.b] = adj[e.b] || []).push(e.a); });
     Object.keys(pos).map(Number).forEach(start => (adj[start] || []).forEach(nb => {
@@ -277,6 +319,7 @@
     const DIR = { L: [-1, 0], R: [1, 0], U: [0, -1], D: [0, 1] };
     const mark = (n, dir) => { (used[n] = used[n] || new Set()).add(dir); };
     const dirTo = (A, B) => A[0] === B[0] ? (B[1] < A[1] ? 'U' : 'D') : (B[0] < A[0] ? 'L' : 'R');
+    TJ.usedAt.forEach(([n, dir]) => mark(n, dir)); TJ.parts.forEach(p => comps.push('  ' + p.replace('{N}', ++cnt.MS)));
     const wl = [];
     const wire = (A, B, label, net) => { if (A[0] === B[0] && A[1] === B[1]) return; wl.push({ a: A, b: B, label, net }); };
     const gnd = (P, rot) => comps.push(`  <GND * 1 ${P[0]} ${P[1]} 0 0 0 ${rot}>`);
@@ -300,7 +343,7 @@
     };
     if (d.sch) {
       // N-way: everything comes from the shared drawing plan
-      const pl = planSch(net);
+      const pl = planSch(net, TJ.extra, TJ.usedAt);
       pl.wires.forEach(w => wire(w.a, w.b, '', w.net));
       pl.parts.forEach(o => between(o.e, o.A, o.B, o.na, o.nb));
       pl.ports.forEach(o => { const P = o.P, v = DIR[o.dir], Q = [P[0] + v[0] * 80, P[1] + v[1] * 80]; wire(P, Q, portNames[o.i], o.node);
@@ -493,6 +536,25 @@ ${diag}
     const ref = RF.refineRounded(d, base, spec);
     st.use = ref.values; st.refChanged = ref.changed;
     st.phys = d.lumped ? null : d.physical(st.use);
+    // T-junction correction: each line lengthened or shortened by the junction shifts at its ends
+    st.jcorr = null;
+    if (st.phys && cfg.tech === 'ms' && cfg.jx === 'c' && d.jcorr) {
+      const c = d.jcorr(st.phys);
+      if (c) {
+        c.forEach((v, i) => { if (st.phys[i]) st.phys[i].dL = v; }); st.jcorr = c;
+        // fine-tune: scale every line together (within ±3 %) so the response sits best in the band. This takes up what
+        // the length shift alone leaves, mostly the junctions' small shunt capacitance.
+        const fsB = RF.linspace(cfg.f1, cfg.f2, 31), base = st.phys;
+        const scaled = s => { const o = {}; Object.keys(base).forEach(k => { o[k] = Object.assign({}, base[k], { lamG: base[k].lamG * s, dL: (base[k].dL || 0) * s }); }); return o; };
+        const cost = s => RF.bandSummary(d.circuit, d.build(st.use, { real: true, phys: scaled(s) }), fsB, cfg.spec).viol;
+        let a0 = 0.97, b0 = 1.03; const gr = (Math.sqrt(5) - 1) / 2;
+        let x1 = b0 - gr * (b0 - a0), x2 = a0 + gr * (b0 - a0), f1 = cost(x1), f2 = cost(x2);
+        for (let it = 0; it < 22; it++) { if (f1 < f2) { b0 = x2; x2 = x1; f2 = f1; x1 = b0 - gr * (b0 - a0); f1 = cost(x1); } else { a0 = x1; x1 = x2; f1 = f2; x2 = a0 + gr * (b0 - a0); f2 = cost(x2); } }
+        const s = (a0 + b0) / 2, c1 = cost(1), cs = cost(s);
+        st.jscale = 1;
+        if (cs < c1 - 0.05) { st.phys = scaled(s); st.jscale = s; }
+      }
+    }
     const netUse = d.build(st.use, { real: true, phys: st.phys }), netF = d.build(st.formula);
     st.sum = { formula: RF.bandSummary(d.circuit, netF, fsB, spec), opt: st.opt ? RF.bandSummary(d.circuit, d.build(st.opt), fsB, spec) : null, use: RF.bandSummary(d.circuit, netUse, fsB, spec) };
     // worst point of the buildable design
@@ -546,7 +608,7 @@ ${diag}
     const { d, cfg } = st, ph = st.phys, sub = cfg.sub, z0 = cfg.z0;
     const w50 = (cfg.tech === 'ms' ? RF.msSynth(z0, sub.h, sub.t, sub.er) : RF.slSynth(z0, sub.b, sub.t, sub.er)).W;
     const byDes = des => d.params.findIndex(p => p.des === des);
-    const line = i => ({ i, W: ph[i].W, L: ph[i].lamG / 4 * 1000 * (d.params[i].theta === 540 ? 1 : d.params[i].theta / 90), Z: ph[i].Z, des: d.params[i].des });
+    const line = i => ({ i, W: ph[i].W, L: ph[i].lamG / 4 * 1000 * (d.params[i].theta === 540 ? 1 : d.params[i].theta / 90) + (ph[i].dL || 0) * 1000, dL: (ph[i].dL || 0) * 1000, Z: ph[i].Z, des: d.params[i].des });
     const tr = [], arcs = [], res = [], ports = [], refs = [];
     const add = (pts, ln, kind, cap) => tr.push({ pts, W: ln.W, des: ln.des, Z: ln.Z, L: ln.L, kind: kind || 'line', cap: cap || 'square' });
     const feed = (pts, name, cap) => { tr.push({ pts, W: w50, des: 'feed', Z: z0, kind: 'feed', cap: cap || 'square' }); const e = pts[pts.length - 1]; ports.push({ x: e[0], y: e[1], name }); };
@@ -685,7 +747,7 @@ ${diag}
     } else {
       const P = d.params.map((p, i) => [p, i]).filter(([p]) => p.kind === 'Z');
       let arms;   // ring order 2 → 1 → 3 → 4 → (3λ/4) → 2
-      if (P.length === 1) { const l = line(P[0][1]), q = l.L; arms = [[q, l], [q, l], [q, l], [3 * q, l]]; }
+      if (P.length === 1) { const l = line(P[0][1]), q = l.L - l.dL; arms = [[q + l.dL, l], [q + l.dL, l], [q + l.dL, l], [3 * q + l.dL, l]]; }
       else { const A = line(byDes('TL1')), B = line(byDes('TL2')), C3 = line(byDes('TL3')); arms = [[A.L, A], [B.L, B], [A.L, A], [C3.L, C3]]; }
       const Ctot = arms.reduce((a, [L]) => a + L, 0), R = Ctot / (2 * Math.PI);
       let ang = -Math.PI / 2 - arms[0][0] / R;                 // port 2 sits so that port 1 (sum) is at the top
@@ -896,8 +958,9 @@ ${diag}
      Rules: aligned nodes get the part straight between them; otherwise the part runs along the row of the
      far node, reached by a wire up or down. A "jog" node first steps right, so its own parts to ground
      keep the up and down directions. A "rowFirst" node is reached along the near node's row. */
-  function planSch(net) {
-    const H = st.d.sch, pos = H.pos, used = {}, stack = {}, J = H.jogLen;
+  function planSch(net, extraPos, usedAt) {
+    const H = st.d.sch, pos = Object.assign({}, H.pos, extraPos || {}), used = {}, stack = {}, J = H.jogLen;
+    (usedAt || []).forEach(([n, dir]) => { (used[n] = used[n] || new Set()).add(dir); });
     const out = { wires: [], parts: [], shunts: [], ports: [] };
     const mark = (n, dir) => { (used[n] = used[n] || new Set()).add(dir); };
     const dirTo = (A, B) => A[0] === B[0] ? (B[1] < A[1] ? 'U' : 'D') : (B[0] < A[0] ? 'L' : 'R');
@@ -912,7 +975,7 @@ ${diag}
       const C = [A[0], B[1]]; W(A, C, a); out.parts.push({ e, A: C, B, na: a, nb: b }); mark(a, dirTo(A, C)); mark(b, dirTo(B, C));
     });
     net.ports.forEach((n, i) => { const dir = H.portDir[n] || 'R'; mark(n, dir); out.ports.push({ i, node: n, P: pos[n], dir }); });
-    net.els.filter(e => !e.a || !e.b).forEach(e => {
+    net.els.filter(e => e.t !== 'NP' && (!e.a || !e.b)).forEach(e => {
       const n = e.a || e.b, prefs = (H.shunt[n] || []).concat(['U', 'D', 'L', 'R']);
       let dir = prefs.find(t => !(used[n] && used[n].has(t))), off = 0;
       if (!dir) { dir = (H.shunt[n] || ['U'])[0]; const k = n + dir; stack[k] = (stack[k] || 0) + 1; off = stack[k]; }
@@ -1317,6 +1380,10 @@ ${diag}
       S('Track width for each impedance', tag(ms ? 'Hammerstad–Jensen model' : 'Cohn / Wheeler model'), `<p>${ms ? `The microstrip equations give impedance from width, not the other way round. So the width is found by trying values until the model returns the impedance you need (εr = ${sub.er}, h = ${sub.h} mm, copper ${sub.t} mm).` : `Stripline impedance depends on the track width and the ground-to-ground spacing (εr = ${sub.er}, b = ${sub.b} mm, copper ${sub.t} mm). The width is found by trying values until the model returns the impedance you need.`}</p>${d.params.map((p, i) => p.kind === 'Z' ? `<div class="eq">${p.des}: ${num(ph[i].Z, 4)} Ω → W = ${ph[i].W.toFixed(3)} mm${ms ? ` &nbsp;&nbsp; W/h = ${num(ph[i].W / sub.h)} &nbsp;&nbsp; ε(eff) = ${num(ph[i].eeffF, 4)}` : ''}</div>` : '').join('')}`);
       S('Line length', tag('Formula'), `<p>The wave travels slower on the board than in air by √ε(eff)${ms ? ', which depends on the width, so each line has its own wavelength' : ' = √εr, because stripline is fully inside the dielectric'}.</p><div class="eq">λ/4 = c / (4 · f₀ · √ε(eff))</div>${d.params.map((p, i) => p.kind === 'Z' ? `<div class="eq">${p.des}: λ/4 = ${fmtLen(ph[i].lamG / 4 * 1000)}</div>` : '').join('')}`);
       if (d.circuit === 'wilkinson') S('Round the resistors', tag('Standard values'), `<p>Resistors are rounded to ${cfg.parts.rSeries}, then neighbouring values are tried and kept if they improve the worst in-band figure. Use small thin-film chip resistors (0402 or 0603) so their own inductance stays low.</p>`);
+      if (ms && d.jspec && cfg.jx !== 'o') {
+        const lns = d.params.map((p, i) => [p, i]).filter(([p, i]) => p.kind === 'Z' && st.jcorr && Math.abs(st.jcorr[i]) > 1e-7);
+        S('T-junctions', tag('Qucs MTEE model') + ' ' + tag('Hammerstad 1981', 1), `<p>Where lines meet in a T (${d.circuit === 'wilkinson' ? 'the input split of each 2-way stage' : d.circuit === 'branchline' ? 'every corner and joint' : 'where each port joins the ring'}), the wave does not turn exactly at the centre of the junction. The junction acts like a slightly shorter or longer piece of line, plus a tiny capacitor, so a line drawn to the textbook length works at a slightly different frequency. The board simulation includes every T-junction with the same model Qucs-S uses (MTEE).</p>${cfg.jx === 'c' && lns.length ? `<p>To cancel this, each line is lengthened or shortened by the shift at its ends:</p><div class="eq">${lns.map(([p, i]) => `${p.des}: ${st.jcorr[i] > 0 ? '+' : '−'}${Math.abs(st.jcorr[i] * 1000).toFixed(2)} mm`).join(' &nbsp;&nbsp; ')}</div>${st.jscale && Math.abs(st.jscale - 1) > 1e-4 ? `<p>Then every line was scaled together by ${st.jscale > 1 ? '+' : '−'}${Math.abs((st.jscale - 1) * 100).toFixed(2)} % so the response sits best in your band. This takes up what the length shift alone leaves, mostly the junctions' small shunt capacitance.</p>` : ''}<p>The track sizes, the board drawing and the exported files already include these changes.</p>` : cfg.jx === 'm' ? '<p>The lengths are kept at the textbook values, so you can see how far the junctions move the response. Choose “correct the lengths” under Board settings to fix it.</p>' : ''}`);
+      }
       S('Add board losses and dispersion', tag('Simulation'), `<p>The final column includes copper loss, dielectric loss (loss tangent ${sub.tand})${ms ? ' and the small rise of ε(eff) with frequency (Kirschning–Jansen)' : ''}. Line loss here is about ${num(Object.values(ph)[0].lossDbPerM * Object.values(ph)[0].lamG / 4, 2)} dB per quarter-wave. ${d.unequal ? `Loss to ${theOut(0)}: ${sum.use.l1[0].toFixed(2)}–${sum.use.l1[1].toFixed(2)} dB (ideal ${idealLoss()[0].toFixed(2)}); to ${theOut(1)}: ${sum.use.l2[0].toFixed(2)}–${sum.use.l2[1].toFixed(2)} dB (ideal ${idealLoss()[1].toFixed(2)}).` : `Loss to each output across the band: ${sum.use.ilMin.toFixed(2)}–${sum.use.ilMax.toFixed(2)} dB (${idealDb().toFixed(2)} dB is a perfect split).`}</p>`);
     }
     return o.join('');
@@ -1335,12 +1402,12 @@ ${diag}
     }
     const ph = st.phys, lines = d.params.map((p, i) => [p, i]).filter(([p]) => p.kind === 'Z'), res = d.params.map((p, i) => [p, i]).filter(([p]) => p.kind === 'R');
     let h = `<div class="scroll"><table><thead><tr><th>Ref</th><th>Line</th><th class="n">Qty</th><th class="n">Impedance</th><th class="n use">Width</th><th class="n use">Length</th><th class="n">Loss</th></tr></thead><tbody>${lines.map(([p, i]) => {
-      const q = ph[i].lamG / 4 * 1000;
-      return `<tr><td class="ref">${p.des}</td><td>${p.role}</td><td class="n">${p.count}</td><td class="n">${num(ph[i].Z, 4)} Ω</td><td class="n use">${ph[i].W.toFixed(3)} mm</td><td class="n use">${p.theta === 540 ? fmtLen(6 * q) + ' around' : fmtLen(q * p.theta / 90)}</td><td class="n dim">${num(ph[i].lossDbPerM * ph[i].lamG / 4, 2)} dB per λ/4</td></tr>`;
+      const q = ph[i].lamG / 4 * 1000, dl = (ph[i].dL || 0) * 1000;
+      return `<tr><td class="ref">${p.des}</td><td>${p.role}</td><td class="n">${p.count}</td><td class="n">${num(ph[i].Z, 4)} Ω</td><td class="n use">${ph[i].W.toFixed(3)} mm</td><td class="n use">${p.theta === 540 ? fmtLen(6 * q + 4 * dl) + ' around' : fmtLen(q * p.theta / 90 + dl)}${dl ? `<small class="dim" style="display:block">${dl > 0 ? '+' : '−'}${Math.abs(dl).toFixed(2)} mm for junctions</small>` : ''}</td><td class="n dim">${num(ph[i].lossDbPerM * ph[i].lamG / 4, 2)} dB per λ/4</td></tr>`;
     }).join('')}</tbody></table></div>`;
     { const air = RF.C0 / d.f0 / 4 * 1000;
       h += `<p class="note"><b>These lengths are on your board${cfg.tech === 'ms' ? ' (microstrip, with ε(eff) of each line)' : ' (inside the dielectric)'}.</b> To check the design with ideal lines in a simulator, such as TLIN in Qucs-S or an ideal line in ADS, do not use these lengths: enter an electrical length of 90° (270° for a 3λ/4 arm), or a physical length of ${fmtLen(air)} in air. Use the widths and lengths above only with a microstrip or stripline component and your substrate.</p>`; }
-    if (d.circuit === 'ratrace') { const q = ph[lines[0][1]].lamG / 4 * 1000; h += `<p class="note">Ring measured along the middle of the track: λ/4 arms of ${fmtLen(q)}, the 3λ/4 arm ${fmtLen(3 * q)}, mean radius ${fmtLen(6 * q / (2 * Math.PI))}.</p>`; }
+    if (d.circuit === 'ratrace') { const i0 = lines[0][1], q = ph[i0].lamG / 4 * 1000, dl = (ph[i0].dL || 0) * 1000; h += `<p class="note">Ring measured along the middle of the track: λ/4 arms of ${fmtLen(q + dl)}, the 3λ/4 arm ${fmtLen(3 * q + dl)}, mean radius ${fmtLen((6 * q + 4 * dl) / (2 * Math.PI))}.</p>`; }
     if (res.length) h += `<div class="scroll" style="margin-top:14px"><table><thead><tr><th>Ref</th><th>Part</th><th class="n">Qty</th><th class="n">Ideal</th><th class="n use">Value</th></tr></thead><tbody>${res.map(([p, i]) => `<tr><td class="ref">${p.des}</td><td>${p.role}</td><td class="n">${p.count}</td><td class="n dim">${fmtV('R', st.formula[i])}</td><td class="n use">${fmtV('R', st.use[i])}</td></tr>`).join('')}</tbody></table></div>`;
     return h;
   }

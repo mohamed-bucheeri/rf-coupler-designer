@@ -115,6 +115,12 @@ const RF = (() => {
     for (let k = 0; k < els.length; k++) {
       const e = els[k], a = e.a - 1, b = e.b - 1;
       let gr = 0, gi = 0;
+      if (e.t === 'NP') {                    // an N-port given by its admittance matrix at f (e.g. a T-junction)
+        const Y = e.yf(f), m = e.nodes.length;
+        for (let i = 0; i < m; i++) { const r = e.nodes[i] - 1; if (r < 0) continue;
+          for (let j = 0; j < m; j++) { const c = e.nodes[j] - 1; if (c < 0) continue; Yr[r * n + c] += Y[i][j].re; Yi[r * n + c] += Y[i][j].im; } }
+        continue;
+      }
       if (e.t === 'TL') {
         let th, al, Z = e.z;
         if (e.m) { const ee = lineEeff(e.m, f); th = w * Math.sqrt(ee) / C0 * e.len; al = Math.max(lineAlpha(e.m, f, ee) * e.len, 1e-7); }
@@ -395,6 +401,99 @@ const RF = (() => {
   /* ---------- build a design ---------- */
   // cfg = { circuit, tech:'lumped'|'ms'|'sl', f1, f2 (Hz), z0, sections, cells, sub:{er,h,t,tand,b}, parts:{lcSeries,rSeries,qL,qC}, spec }
   // returns design = { params:[{des,kind,role,count,theta}], seed:[...], proto, build(values, opts) -> net, ... }
+
+  /* ---------- microstrip T-junction: the Qucs MTEE model (Hammerstad 1981) ----------
+     Main arms a and b are in line, arm 2 is the side arm. The junction is three short microstrip lines from the
+     edge of the junction to its centre (lengths W2/2 − da, W2/2 − db and max(Wa, Wb)/2 − d2), transformers of
+     ratio Ta², Tb² on the main arms and a shunt susceptance Bt at the centre. Lengths in metres. */
+  const ZF0 = 376.730313668;
+  const cx = (re, im) => ({ re, im }), cadd = (a, b) => cx(a.re + b.re, a.im + b.im), csub = (a, b) => cx(a.re - b.re, a.im - b.im);
+  const cmul = (a, b) => cx(a.re * b.re - a.im * b.im, a.re * b.im + a.im * b.re);
+  const cdiv = (a, b) => { const d = b.re * b.re + b.im * b.im; return cx((a.re * b.re + a.im * b.im) / d, (a.im * b.re - a.re * b.im) / d); };
+  const csc = (a, k) => cx(a.re * k, a.im * k);
+  function cinv(M) {                        // complex matrix inverse, Gauss–Jordan
+    const n = M.length, A = M.map((r, i) => r.map(v => cx(v.re, v.im)).concat(Array.from({ length: n }, (_, j) => cx(i === j ? 1 : 0, 0))));
+    for (let c = 0; c < n; c++) {
+      let p = c; for (let r = c + 1; r < n; r++) if (Math.hypot(A[r][c].re, A[r][c].im) > Math.hypot(A[p][c].re, A[p][c].im)) p = r;
+      [A[c], A[p]] = [A[p], A[c]];
+      const pv = A[c][c]; for (let j = 0; j < 2 * n; j++) A[c][j] = cdiv(A[c][j], pv);
+      for (let r = 0; r < n; r++) if (r !== c) { const fct = A[r][c]; for (let j = 0; j < 2 * n; j++) A[r][j] = csub(A[r][j], cmul(fct, A[c][j])); }
+    }
+    return A.map(r => r.slice(n));
+  }
+  const cmm = (A, B) => A.map((r, i) => B[0].map((_, j) => r.reduce((s2, v, k) => cadd(s2, cmul(v, B[k][j])), cx(0, 0))));
+  function msLineAt(W, sub, f) { const an = msAnalyze(W, sub.h, sub.t, sub.er), m = lineModel(Object.assign({ kind: 'ms' }, sub), W, an.z0, an.eeff), ee = lineEeff(m, f); return { Z: an.z0, ee, m }; }
+  function teeParams(sub, Wa, Wb, W2, f) {   // widths in mm
+    const h = sub.h * 1e-3, er = sub.er, A = msLineAt(Wa, sub, f), B = msLineAt(Wb, sub, f), S2 = msLineAt(W2, sub, f);
+    const Zla = A.Z, Zlb = B.Z, Zl2 = S2.Z, Era = A.ee, Erb = B.ee, Er2 = S2.ee;
+    const Da = ZF0 / Zla * h / Math.sqrt(Era), Db = ZF0 / Zlb * h / Math.sqrt(Erb), D2 = ZF0 / Zl2 * h / Math.sqrt(Er2);
+    const fpa = 0.4e6 * Zla / h, fpb = 0.4e6 * Zlb / h, lda = C0 / Math.sqrt(Era) / f, ldb = C0 / Math.sqrt(Erb) / f;
+    const da = 0.055 * D2 * Zla / Zl2 * (1 - 2 * Zla / Zl2 * (f / fpa) ** 2), db = 0.055 * D2 * Zlb / Zl2 * (1 - 2 * Zlb / Zl2 * (f / fpb) ** 2);
+    const r = Math.sqrt(Zla * Zlb) / Zl2, q = f * f / fpa / fpb;
+    const d2 = Math.sqrt(Da * Db) * (0.5 - r * (0.05 + 0.7 * Math.exp(-1.6 * r) + 0.25 * r * q - 0.17 * Math.log(r)));
+    const Ta2 = Math.max(1 - Math.PI * (f / fpa) ** 2 * ((Zla / Zl2) ** 2 / 12 + (0.5 - d2 / Da) ** 2), 1e-30);
+    const Tb2 = Math.max(1 - Math.PI * (f / fpb) ** 2 * ((Zlb / Zl2) ** 2 / 12 + (0.5 - d2 / Db) ** 2), 1e-30);
+    const Bt = 5.5 * (er + 2) / er * 0.5 * (da * Da / (Ta2 * lda) + db * Db / (Tb2 * ldb)) / (D2 * Zl2) * (1 + 0.9 * Math.log(r) + 4.5 * r * q - 4.4 * Math.exp(-1.3 * r) - 20 * (Zl2 / ZF0) ** 2);
+    const W2m = W2 * 1e-3, Wmax = Math.max(Wa, Wb) * 1e-3;
+    return { da, db, d2, Ta2, Tb2, Bt, La: 0.5 * W2m - da, Lb: 0.5 * W2m - db, L2: 0.5 * Wmax - d2, lines: [A, B, S2] };
+  }
+  // 3×3 admittance matrix of the junction with its three short lines, ports at the junction edges
+  function teeY(sub, Wa, Wb, W2, f, z0) {
+    const T = teeParams(sub, Wa, Wb, W2, f), bz = T.Bt * z0, ta = Math.sqrt(T.Ta2), tb = Math.sqrt(T.Tb2);
+    const n1 = cmul(cx(T.Ta2, 0), cx(1 + 1 / T.Tb2, bz)), n2 = cmul(cx(T.Tb2, 0), cx(1 + 1 / T.Ta2, bz)), n3 = cx(1 / T.Ta2 + 1 / T.Tb2, bz);
+    const one = cx(1, 0), s11 = cdiv(csub(one, n1), cadd(one, n1)), s22 = cdiv(csub(one, n2), cadd(one, n2)), s33 = cdiv(csub(one, n3), cadd(one, n3));
+    const s13 = cdiv(cx(2 * ta, 0), cadd(one, n1)), s23 = cdiv(cx(2 * tb, 0), cadd(one, n2));
+    const s12 = cdiv(cx(2, 0), cadd(cmul(cx(ta * tb, 0), cx(1, bz)), cx(ta / tb + tb / ta, 0)));
+    const Sc = [[s11, s12, s13], [s12, s22, s23], [s13, s23, s33]];
+    // the short lines: S of a line of impedance Z, length l (may be negative) in a z0 system
+    const ls = [T.La, T.Lb, T.L2].map((l, k) => {
+      const L = T.lines[k], beta = 2 * Math.PI * f * Math.sqrt(L.ee) / C0, alpha = lineAlpha(L.m, f, L.ee), g = cx(alpha * l, beta * l);
+      const ch = cx(Math.cosh(g.re) * Math.cos(g.im), Math.sinh(g.re) * Math.sin(g.im)), sh = cx(Math.sinh(g.re) * Math.cos(g.im), Math.cosh(g.re) * Math.sin(g.im));
+      const Z = L.Z, Ds = cadd(csc(ch, 2 * Z * z0), csc(sh, Z * Z + z0 * z0));
+      return { s11: cdiv(csc(sh, Z * Z - z0 * z0), Ds), s21: cdiv(cx(2 * Z * z0, 0), Ds) };
+    });
+    // outer ports through the lines: S' = A + B·Sc·(I − D·Sc)⁻¹·C with A = D = diag(s11), B = C = diag(s21)
+    const I = [0, 1, 2].map(i => [0, 1, 2].map(j => cx(i === j ? 1 : 0, 0))), D = I.map((r, i) => r.map((v, j) => i === j ? ls[i].s11 : cx(0, 0)));
+    const inner = cinv(I.map((r, i) => r.map((v, j) => csub(v, cmul(D[i][i], Sc[i][j])))));
+    const M = cmm(Sc, inner), Sp = M.map((r, i) => r.map((v, j) => { const t = cmul(cmul(ls[i].s21, v), ls[j].s21); return i === j ? cadd(ls[i].s11, t) : t; }));
+    // Y = (I − S')(I + S')⁻¹ / z0
+    const ImS = I.map((r, i) => r.map((v, j) => csub(v, Sp[i][j]))), IpS = I.map((r, i) => r.map((v, j) => cadd(v, Sp[i][j])));
+    return cmm(ImS, cinv(IpS)).map(r => r.map(v => csc(v, 1 / z0)));
+  }
+  /* Put T-junctions into a board netlist. A spec names the junction node, its two in-line (main) arms and its
+     side arm; an arm is a line element, or 'rest' for whatever else meets there (a port, a resistor, a link).
+     ref 'center': the lines were drawn to the junction centre, so each loses the half-width that the junction
+     now covers. ref 'edge': the lines were drawn from the junction edge (Wilkinson arms off the feed line). */
+  function addJunctions(net, specs, sub, wRest) {
+    const els = net.els.map(e => Object.assign({}, e)); let n = net.n;
+    specs.forEach(sp => {
+      const arms = [sp.main[0], sp.main[1], sp.side], keep = arms.indexOf('rest') >= 0 ? arms.indexOf('rest') : 2;
+      const W = arms.map(a => a === 'rest' ? wRest : els[a].m.W), half = [W[2] / 2, W[2] / 2, Math.max(W[0], W[1]) / 2];
+      const term = arms.map((a, k) => {
+        if (k === keep) return sp.node;
+        const e = els[a], t = ++n;
+        if (e.a === sp.node) e.a = t; else e.b = t;
+        if (sp.ref === 'center') e.len -= half[k] * 1e-3;
+        return t;
+      });
+      if (keep === 2 && arms[2] !== 'rest' && sp.ref === 'center') els[arms[2]].len -= half[2] * 1e-3;
+      els.push({ t: 'NP', kind: 'tee', nodes: term, W, keep, armEls: arms.map(x => x === 'rest' ? null : els[x]), yf: f => teeY(sub, W[0], W[1], W[2], f, net.z0) });
+    });
+    return { n, ports: net.ports, z0: net.z0, els };
+  }
+  // how much longer each line should be so it keeps its electrical length once the junctions are in (metres)
+  function junctionCorrection(els, specs, sub, wRest, f0, nParams) {
+    const ex = els.map(() => 0);
+    specs.forEach(sp => {
+      const arms = [sp.main[0], sp.main[1], sp.side], W = arms.map(a => a === 'rest' ? wRest : els[a].m.W);
+      const T = teeParams(sub, W[0], W[1], W[2], f0), d = [T.da, T.db, T.d2], half = [W[2] / 2, W[2] / 2, Math.max(W[0], W[1]) / 2];
+      arms.forEach((a, k) => { if (a !== 'rest') ex[a] += (sp.ref === 'edge' ? half[k] * 1e-3 : 0) - d[k]; });
+    });
+    const sum = new Array(nParams).fill(0), cnt = new Array(nParams).fill(0);
+    els.forEach((e, k) => { if (e.t === 'TL' && e.p != null) { sum[e.p] += ex[k]; cnt[e.p]++; } });
+    return sum.map((v, i) => cnt[i] ? -v / cnt[i] : 0);
+  }
+
   function makeDesign(cfg) {
     const { circuit, z0 } = cfg, f0 = (cfg.f1 + cfg.f2) / 2, w0 = 2 * Math.PI * f0;
     const lumped = cfg.tech === 'lumped', m = lumped ? (cfg.cells || 1) : 1, thc = rad(90 / m);
@@ -471,6 +570,8 @@ const RF = (() => {
           st.kids.forEach((k, b) => { if (k) place(k, st.outs[b]); else leaves.push({ st, b, node: st.outs[b] }); });
         };
         place(root, 1);
+        // each stage's input split, for the T-junction model: the node and the parameters of its first two arms
+        d.treeIn = bfs.map(st => { const c = st.child, nm = c.wlab ? [c.wlab.L[0][0], c.wlab.L[1][0]] : ['TL1']; return { node: st.map[1], params: [...new Set(nm.map(x => st.off + c.params.findIndex(p => p.des === x)))] }; });
         // phase of each leaf at f0 and the line that brings it up to the slowest path
         const phase = (st, b) => { let p = st.delay; for (let s2 = st; s2.parent; s2 = s2.parent) p += s2.parent.delay; return p; };
         bfs.forEach(st => st.kids.forEach(k => { if (k) k.parent = st; }));
@@ -680,6 +781,33 @@ const RF = (() => {
       d.portNames = ['Sum input (Σ)', 'Output A', 'Output B', 'Difference port (Δ)'];
     }
 
+    // where the T-junctions are (microstrip boards). Lines are found by their parameter, so this works on any build.
+    if (!lumped) {
+      const inc = (els, nd) => els.map((e, k) => [e, k]).filter(([e]) => e.t === 'TL' && (e.a === nd || e.b === nd)).map(([, k]) => k);
+      if (circuit === 'wilkinson' && !(d.ways > 2)) {
+        // input split: the two first-section arms leave the edges of the input line (drawn from the junction edge)
+        const set = new Set(d.wlab ? [0, 1].map(br => params.findIndex(p => p.des === d.wlab.L[br][0])) : [params.findIndex(p => p.des === 'TL1')]);
+        d.jspec = els => { const m2 = inc(els, 1).filter(k => set.has(els[k].p)); return m2.length === 2 ? [{ node: 1, main: m2, side: 'rest', ref: 'edge' }] : []; };
+      } else if (circuit === 'wilkinson' && d.topo === 'tree') {
+        d.jspec = els => d.treeIn.map(t => { const m2 = inc(els, t.node).filter(k => t.params.includes(els[k].p)); return m2.length === 2 ? { node: t.node, main: m2, side: 'rest', ref: 'edge' } : null; }).filter(Boolean);
+      } else if (circuit === 'branchline') {
+        // every corner and every joint: the through lines are the in-line arms, the branch is the side arm
+        const isBr = i => /branch/i.test(params[i].role);
+        d.jspec = els => {
+          const nodes = [...new Set(els.filter(e => e.t === 'TL').flatMap(e => [e.a, e.b]))], out = [];
+          nodes.forEach(nd => {
+            const ks = inc(els, nd), br = ks.filter(k => isBr(els[k].p)), se = ks.filter(k => !isBr(els[k].p));
+            if (br.length !== 1) return;
+            if (se.length === 2) out.push({ node: nd, main: se, side: br[0], ref: 'center' });
+            else if (se.length === 1 && d.ports.includes(nd)) out.push({ node: nd, main: [se[0], 'rest'], side: br[0], ref: 'center' });
+          });
+          return out;
+        };
+      } else if (circuit === 'ratrace') {
+        // each port joins the ring: the two ring arms are in line, the port line is the side arm
+        d.jspec = els => d.ports.map(nd => { const ks = inc(els, nd); return ks.length === 2 ? { node: nd, main: ks, side: 'rest', ref: 'center' } : null; }).filter(Boolean);
+      }
+    }
     d.structure = structure;
     // physical lines for microstrip / stripline: width, length, loss model, from a set of impedances
     d.physical = values => {
@@ -703,7 +831,7 @@ const RF = (() => {
         R: (a, b, i) => els.push({ t: 'R', a, b, p: i, v: values[i] * (jit ? jit('R') : 1) }),
         TL: (a, b, i, theta) => {
           if (!opts.real || !opts.phys) { els.push({ t: 'TL', a, b, p: i, z: values[i], th0: rad(theta), f0 }); return; }
-          const ph0 = opts.phys[i], len = theta / 360 * ph0.lamG;
+          const ph0 = opts.phys[i], len = theta / 360 * ph0.lamG + (ph0.dL || 0);
           if (opts.mc) {
             const sub = Object.assign({}, cfg.sub, { er: opts.mc.er }), W = ph0.W * opts.mc.wScale;
             const an = cfg.tech === 'ms' ? msAnalyze(W, sub.h, sub.t, sub.er) : slAnalyze(W, sub.b, sub.t, sub.er);
@@ -712,7 +840,16 @@ const RF = (() => {
         }
       };
       structure(add);
-      return { n: d.n, ports: d.ports, z0, els };
+      const net = { n: d.n, ports: d.ports, z0, els };
+      if (opts.real && opts.phys && cfg.tech === 'ms' && cfg.jx !== 'o' && d.jspec) return addJunctions(net, d.jspec(els), cfg.sub, msSynth(z0, cfg.sub.h, cfg.sub.t, cfg.sub.er).W);
+      return net;
+    };
+    // per-line length change that cancels the junctions (metres), for a given set of physical lines
+    d.jcorr = phys => {
+      if (cfg.tech !== 'ms' || !d.jspec || lumped) return null;
+      const els = []; const add = { L() {}, C() {}, R() {}, TL: (a, b, i, theta) => { const ph0 = phys[i]; els.push({ t: 'TL', a, b, p: i, z: ph0.Z, len: theta / 360 * ph0.lamG, m: ph0.mdl }); } };
+      structure(add);
+      return junctionCorrection(els, d.jspec(els), cfg.sub, msSynth(z0, cfg.sub.h, cfg.sub.t, cfg.sub.er).W, d.f0, params.length);
     };
     d.round = values => values.map((v, i) => {
       const k = params[i].kind, parts = cfg.parts || {};
@@ -792,7 +929,7 @@ const RF = (() => {
     return { yield: pass / runs, p95, runs };
   }
 
-  return { parseTouchstone, blPrototype, blNetIdeal, stepE, refineRounded, monteCarlo, C0, simulate, dB, ph, wrap, figures, violation, bandSummary, linspace, makeDE, golden, rng,
+  return { teeParams, teeY, parseTouchstone, blPrototype, blNetIdeal, stepE, refineRounded, monteCarlo, C0, simulate, dB, ph, wrap, figures, violation, bandSummary, linspace, makeDE, golden, rng,
     msAnalyze, msSynth, msEeffF, slExact, slAnalyze, slSynth, lineModel, lineEeff, lineAlpha,
     wilkPrototype, wilkNetIdeal, roundE, SERIES, makeDesign, makeOptimiser };
 })();
