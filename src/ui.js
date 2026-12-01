@@ -419,8 +419,61 @@ ${diag}
     return { name: `${slug}${board ? '' : '_ideal'}.s${n}p`, text: lines.join('\n') + '\n', n };
   }
 
+
+  /* ---------- 2-port VNA planner: measure an N-port in pairs, then merge ---------- */
+  // Pair (a, b): VNA port 1 on device port a, VNA port 2 on port b, every other port on a 50 Ω load.
+  // That .s2p gives S_aa, S_ba, S_ab and S_bb. All N(N−1)/2 pairs fill the whole matrix; each port's
+  // reflection is measured N−1 times and averaged.
+  const pairList = n => { const L = []; for (let a = 1; a <= n; a++) for (let b = a + 1; b <= n; b++) L.push([a, b]); return L; };
+  const escH = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  function planHtml() {
+    const d = st.d, n = d.ports.length, names = portNamesOf(d);
+    if (pairs.n !== n) pairs = { n, files: {} };
+    const L = pairList(n), have = L.filter(([a, b]) => pairs.files[a + '-' + b]).length;
+    const rows = L.map(([a, b], k) => {
+      const key = a + '-' + b, F = pairs.files[key], term = names.map((_, i) => i + 1).filter(p => p !== a && p !== b);
+      return `<tr><td class="n">${k + 1}</td><td>${a} · ${names[a - 1]}</td><td>${b} · ${names[b - 1]}</td><td>${term.length ? term.map(p => `${p} · ${names[p - 1]}`).join('<br>') : 'none'}</td>
+        <td class="pl-f">${F ? `<span class="ok-t">✓</span> <span class="pl-name">${escH(F.name)}</span> <label class="check pl-sw"><input type="checkbox" data-swap="${key}" ${F.swap ? 'checked' : ''}><span>cables were the other way round</span></label>` : ''}
+          <label class="btn" for="pf-${key}">${F ? 'Replace' : 'Choose .s2p'}</label><input type="file" id="pf-${key}" data-pair="${key}" accept=".s2p,.S2P" hidden></td></tr>`;
+    }).join('');
+    return `<details class="plan" id="plan" ${planOpen ? 'open' : ''}><summary>Only have a 2-port VNA? Measure in pairs and merge</summary>
+      <p class="sub">Make these ${L.length} measurements. For each one, connect VNA port 1 and port 2 as listed and put a 50 Ω load on every other port. Then choose the .s2p file you saved. When all ${L.length} are in, merge them into one ${n}-port and it is compared with the design like any measured file.</p>
+      <div class="scroll"><table class="pl-t"><thead><tr><th class="n">#</th><th>VNA port 1 to</th><th>VNA port 2 to</th><th>50 Ω load on</th><th>File</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <div class="row" style="margin-top:10px"><button type="button" class="btn" id="pl-merge" ${have < L.length ? 'disabled' : ''}>Merge the ${L.length} files and compare</button><button type="button" class="btn" id="pl-save" ${have < L.length ? 'disabled' : ''}>Download merged .s${n}p</button>${have ? '<button type="button" class="btn" id="pl-clear">Clear</button>' : ''}<span class="hint" aria-live="polite">${have} of ${L.length} files loaded.${planMsg ? ' ' + planMsg : ''}</span></div>
+      <p class="note">Calibrate at the cable ends first (SOLT). The loads matter: a load that reflects −25 dB limits how deep the isolation you can measure goes, so use good SMA terminations, or a 49.9 Ω or 51 Ω 0603 resistor soldered at the port pad.</p></details>`;
+  }
+  function mergePairs() {
+    const n = pairs.n, files = pairList(n).map(([a, b]) => { const F = pairs.files[a + '-' + b]; return F.swap ? { p: b, q: a, t: F.data } : { p: a, q: b, t: F.data }; });
+    const lo = Math.max(...files.map(F => F.t.f[0])), hi = Math.min(...files.map(F => F.t.f[F.t.f.length - 1]));
+    if (!(hi > lo)) throw new Error('The files do not share any frequency range.');
+    const grid = files[0].t.f.filter(x => x >= lo - 1e-6 && x <= hi + 1e-6);
+    const at = (t, x, i, j) => {                     // linear interpolation of the complex value
+      const f = t.f; let a = 0, b = f.length - 1; while (b - a > 1) { const c = (a + b) >> 1; if (f[c] <= x) a = c; else b = c; }
+      const u = f[b] === f[a] ? 0 : Math.min(1, Math.max(0, (x - f[a]) / (f[b] - f[a]))), A = t.S[a][i][j], B = t.S[b][i][j];
+      return { re: A.re + (B.re - A.re) * u, im: A.im + (B.im - A.im) * u };
+    };
+    const S = grid.map(x => {
+      const M = Array.from({ length: n }, () => Array.from({ length: n }, () => ({ re: 0, im: 0 }))), cnt = Array.from({ length: n }, () => 0);
+      files.forEach(({ p, q, t }) => {
+        const P = p - 1, Q = q - 1, s11 = at(t, x, 0, 0), s22 = at(t, x, 1, 1);
+        M[Q][P] = at(t, x, 1, 0); M[P][Q] = at(t, x, 0, 1);
+        M[P][P].re += s11.re; M[P][P].im += s11.im; cnt[P]++; M[Q][Q].re += s22.re; M[Q][Q].im += s22.im; cnt[Q]++;
+      });
+      for (let i = 0; i < n; i++) { M[i][i].re /= cnt[i]; M[i][i].im /= cnt[i]; }
+      return M;
+    });
+    return { n, f: grid, S, name: `merged from ${files.length} .s2p files` };
+  }
+  function mergedText(m) {
+    const n = m.n, g = v => (Math.abs(v) < 1e-15 ? 0 : v).toExponential(9), lines = [`! Merged by RF Coupler Designer from ${pairList(n).length} two-port measurements`, '! Ports: ' + portNamesOf(st.d).map((x, i) => `${i + 1} = ${x}`).join(', '), `# Hz S RI R ${num(st.cfg.z0)}`];
+    const order = n === 2 ? [[0, 0], [1, 0], [0, 1], [1, 1]] : Array.from({ length: n * n }, (_, k) => [Math.floor(k / n), k % n]);
+    m.f.forEach((f, r) => { const pr = order.map(([i, j]) => g(m.S[r][i][j].re) + ' ' + g(m.S[r][i][j].im)); for (let k = 0; k < pr.length; k += 4) lines.push((k === 0 ? f.toFixed(0).padStart(12) : ' '.repeat(12)) + '  ' + pr.slice(k, k + 4).join('  ')); });
+    return lines.join('\n') + '\n';
+  }
+
   /* ---------- compute ---------- */
   let run = 0, st = null, overlay = false, tab = 'design', showAll = false, meas = null, measMode = 'io1', measErr = '';
+  let pairs = { n: 0, files: {} }, planOpen = false, planMsg = '';
   function compute() {
     run++; const my = run, cfg = readCfg(), bad = problem(cfg);
     if (bad) { st = null; sheet.innerHTML = `<div class="err"><b>Can't calculate yet.</b> ${bad}</div>`; return; }
@@ -1242,6 +1295,7 @@ ${diag}
         ${meas ? `<span class="hint">${meas.name} · ${meas.n}-port · ${meas.f.length} points, ${fmtF(meas.f[0])}–${fmtF(meas.f[meas.f.length - 1])}</span><button type="button" class="btn" id="measclear">Remove</button>` : ''}</div>
       ${meas && meas.n === 2 ? `<label class="mini" style="margin-top:10px;max-width:360px">This 2-port file measured<select id="measmode">${MODES[NW() ? 'nway' : wilk ? 'wilkinson' : 'hybrid'].map(([k, n]) => `<option value="${k}" ${measMode === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>` : ''}
       ${measErr ? `<p class="note" style="color:var(--bad)">${measErr}</p>` : ''}
+      <div class="noprint">${planHtml()}</div>
       ${measSummary()}
     </div>
     <div class="blk"><h3>Match and isolation</h3><p class="sub">Lower is better. Every curve should stay under the dashed target line inside the shaded band.</p>
@@ -1341,6 +1395,21 @@ ${diag}
     $('measfile').addEventListener('change', e => { const f = e.target.files && e.target.files[0]; if (f) readMeas(f); });
     if ($('measclear')) $('measclear').addEventListener('click', () => { meas = null; measErr = ''; render(); });
     if ($('measmode')) $('measmode').addEventListener('change', e => { measMode = e.target.value; render(); });
+    const pl = $('plan');
+    if (pl) {
+      pl.addEventListener('toggle', () => { planOpen = pl.open; });
+      pl.querySelectorAll('input[data-pair]').forEach(inp => inp.addEventListener('change', e => {
+        const f = e.target.files && e.target.files[0], key = e.target.dataset.pair; if (!f) return;
+        const r = new FileReader();
+        r.onload = () => { try { const t = RF.parseTouchstone(String(r.result), 2); pairs.files[key] = { name: f.name, data: t, swap: false }; planMsg = ''; } catch (er) { planMsg = `<span class="bad-t">Couldn't read ${escH(f.name)}: ${escH(er.message)}</span>`; } planOpen = true; render(); };
+        r.readAsText(f);
+      }));
+      pl.querySelectorAll('input[data-swap]').forEach(cb => cb.addEventListener('change', e => { pairs.files[e.target.dataset.swap].swap = e.target.checked; }));
+      const mg = $('pl-merge'), sv = $('pl-save'), cl = $('pl-clear');
+      if (mg) mg.addEventListener('click', () => { try { meas = mergePairs(); measErr = ''; planMsg = '<span class="ok-t">Merged.</span> The dotted lines are now your measurement.'; } catch (er) { planMsg = `<span class="bad-t">${escH(er.message)}</span>`; } planOpen = true; render(); });
+      if (sv) sv.addEventListener('click', () => { try { const m = mergePairs(); saveText(`merged.s${m.n}p`, mergedText(m), pl.querySelector('.hint')); } catch (er) { pl.querySelector('.hint').textContent = er.message; } });
+      if (cl) cl.addEventListener('click', () => { pairs = { n: pairs.n, files: {} }; planMsg = ''; planOpen = true; render(); });
+    }
     ['ideal', 'board'].forEach(k => {
       const dl = $('qx-' + k), cp = $('qc-' + k), msg = $('qx-msg');
       if (dl) dl.addEventListener('click', () => { const f = qucsSch(k); saveText(f.name, f.text, msg); });
@@ -1385,5 +1454,5 @@ ${diag}
   if (!applyLink(location.hash.slice(1))) loadForm();
   syncForm(); writeHash(); compute();
   window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (h !== linkCode() && applyLink(h)) { syncForm(); saveForm(); compute(); } });
-  window.__rf = { get st() { return st; }, compute, qucsSch: k => qucsSch(k), touchstone: k => touchstone(k) };
+  window.__rf = { get st() { return st; }, compute, qucsSch: k => qucsSch(k), touchstone: k => touchstone(k), mergePairs: () => mergePairs() };
 })();
