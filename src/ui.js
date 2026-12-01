@@ -474,6 +474,7 @@ ${diag}
   /* ---------- compute ---------- */
   let run = 0, st = null, overlay = false, tab = 'design', showAll = false, meas = null, measMode = 'io1', measErr = '';
   let pairs = { n: 0, files: {} }, planOpen = false, planMsg = '';
+  let resPkg = '0603'; try { resPkg = localStorage.getItem('rfcd-respkg') || '0603'; } catch (e) {}
   function compute() {
     run++; const my = run, cfg = readCfg(), bad = problem(cfg);
     if (bad) { st = null; sheet.innerHTML = `<div class="err"><b>Can't calculate yet.</b> ${bad}</div>`; return; }
@@ -547,8 +548,8 @@ ${diag}
     const byDes = des => d.params.findIndex(p => p.des === des);
     const line = i => ({ i, W: ph[i].W, L: ph[i].lamG / 4 * 1000 * (d.params[i].theta === 540 ? 1 : d.params[i].theta / 90), Z: ph[i].Z, des: d.params[i].des });
     const tr = [], arcs = [], res = [], ports = [], refs = [];
-    const add = (pts, ln, kind) => tr.push({ pts, W: ln.W, des: ln.des, Z: ln.Z, L: ln.L, kind: kind || 'line' });
-    const feed = (pts, name) => { tr.push({ pts, W: w50, des: 'feed', Z: z0, kind: 'feed' }); const e = pts[pts.length - 1]; ports.push({ x: e[0], y: e[1], name }); };
+    const add = (pts, ln, kind, cap) => tr.push({ pts, W: ln.W, des: ln.des, Z: ln.Z, L: ln.L, kind: kind || 'line', cap: cap || 'square' });
+    const feed = (pts, name, cap) => { tr.push({ pts, W: w50, des: 'feed', Z: z0, kind: 'feed', cap: cap || 'square' }); const e = pts[pts.length - 1]; ports.push({ x: e[0], y: e[1], name }); };
     const FEED = 6;
     // arc from P to Q with centreline length L, bulging towards normal n (points sampled for a polyline)
     const arc = (P, Q, L, n) => {
@@ -562,6 +563,46 @@ ${diag}
       const mid = pt(a0 + th / 2), dir = ((mid[0] - M[0]) * n[0] + (mid[1] - M[1]) * n[1]) > 0 ? 1 : -1;
       return Array.from({ length: 49 }, (_, k) => pt(a0 + dir * th * k / 48));
     };
+
+    // ---- one 2-way Wilkinson stage, used by the 2-way divider and by every stage of an N-way tree ----
+    // The input line (width win) ends at x = xs. The arms start on its top and bottom edges, so no extra copper
+    // is needed there. Arm ends are cut square across the track ("butt"), so the copper gap at a resistor is
+    // exactly the land gap of the chosen package. After the last section the two 50 Ω output lines start beside
+    // the arms, run straight past the output resistor with that same gap, then move apart.
+    const PKG = { '0402': [1.0, 0.5, 0.5], '0603': [1.6, 0.8, 0.8], '0805': [2.0, 1.25, 1.0], '1206': [3.2, 1.6, 1.6] }[resPkg] || [1.6, 0.8, 0.8];
+    const [pkL, pkW, pkG] = PKG;                      // chip length, chip width, copper gap under the chip (mm)
+    const padL = (pkL - pkG) / 2 + 0.15;              // a solder pad under each end of the chip, along its length
+    // pads for a chip centred at (cx, cy) whose length runs along unit vector ax
+    const pads = (cx, cy, ax, des) => [-1, 1].forEach(s => { const a0 = pkG / 2, a1 = pkG / 2 + padL;
+      tr.push({ pts: [[cx + s * ax[0] * a0, cy + s * ax[1] * a0], [cx + s * ax[0] * a1, cy + s * ax[1] * a1]], W: pkW + 0.1, des: 'pad', Z: null, kind: 'pad', cap: 'butt', of: des }); });
+    const stageGeo = sec => {
+      const maxW = Math.max(...sec.flat().map(l => l.W)), Ds = sec.map(([a, b]) => 2 * Math.min(a.L, b.L) / Math.PI);
+      const yo = pkG / 2 + w50 / 2, N = sec.length;
+      let bulge = 0;
+      sec.forEach(([a, b], k) => [a, b].forEach(ln => { const y0 = k ? pkG / 2 : w50 / 2, y1 = k === N - 1 ? yo : pkG / 2, p = arc([0, y0], [Ds[k], y1], ln.L, [0, 1]); bulge = Math.max(bulge, Math.max(...p.map(q => q[1])) + ln.W / 2); }));
+      const fan = Math.max(yo + 1.5 * w50, 2 * w50);   // output lines end at least one track width apart, edge to edge
+      return { maxW, Ds, yo, bulge, fan, w: Ds.reduce((s2, v) => s2 + v, 0) };
+    };
+    const wstage = (xs, yc, sec, rAfter, rName, win) => {
+      const G = stageGeo(sec), N = sec.length, hasR = k => (rAfter ? rAfter[k] : true);
+      let x = xs;
+      sec.forEach(([a, b], k) => {
+        const last = k === N - 1;
+        [[a, -1], [b, 1]].forEach(([ln, s]) => {
+          const y0 = k ? pkG / 2 : win / 2, y1 = last ? G.yo : pkG / 2;
+          const pts = arc([x, yc + s * y0], [x + G.Ds[k], yc + s * y1], ln.L, [0, s]); add(pts, ln, 'line', 'butt');
+          const top = pts.reduce((m, p) => Math.abs(p[1] - yc) > Math.abs(m[1] - yc) ? p : m, pts[0]);
+          refs.push({ x: top[0], y: top[1] + s * (ln.W / 2 + 1.2), t: ln.des });
+        });
+        x += G.Ds[k];
+        if (!last && hasR(k)) { const rd = rName(k), ri = byDes(rd); res.push({ x, y: yc, len: pkL, w: pkW, des: rd, v: ri >= 0 ? st.use[ri] : null }); pads(x, yc, [0, 1], rd); }
+      });
+      const xr = x + G.maxW / 2 + 0.4 + pkW / 2, xe = xr + pkW / 2 + 0.6;
+      if (hasR(N - 1)) { const rd = rName(N - 1), ri = byDes(rd); res.push({ x: xr, y: yc, len: pkL, w: pkW, des: rd, v: ri >= 0 ? st.use[ri] : null }); pads(xr, yc, [0, 1], rd); }
+      // each output line: from just inside the arm end, past the resistor, then out to its own row
+      const outs = [-1, 1].map(s => ({ s, start: [[x - G.maxW / 2, yc + s * G.yo], [xe, yc + s * G.yo]], x: xe, y: yc + s * G.yo }));
+      return { outs, xe, G };
+    };
     if (d.ways > 2 && d.topo === 'star') {
       // straight arms fanning out from one junction; outputs on a circle of radius L. Each output has its resistor
       // across to a short stub, and the stubs all meet on a ring: that ring has to cross every output track,
@@ -574,26 +615,21 @@ ${diag}
         const a = -amax + j * da, c = Math.cos(a), s = Math.sin(a), O = [L * c, L * s];
         add([[0, 0], O], arm); refs.push({ x: 0.55 * L * c + 1.2 * -s, y: 0.55 * L * s + 1.2 * c, t: 'TL1' });
         feed([O, [(L + 9) * c, (L + 9) * s]], 'Output ' + (j + 1));
-        // the resistor starts at the edge of the 50 Ω output track and runs sideways, its far end joins the ring
-        const e0 = w50 / 2 + 0.2, tg = [-s, c], T = [O[0] + tg[0] * (e0 + 1.6), O[1] + tg[1] * (e0 + 1.6)], Tr = [T[0] + c * (Rr - L), T[1] + s * (Rr - L)];
-        res.push({ x: O[0] + tg[0] * (e0 + 0.8), y: O[1] + tg[1] * (e0 + 0.8), len: 1.6, ang: a * 180 / Math.PI, des: 'R1', v: ri >= 0 ? st.use[ri] : null });
+        // the copper gap under the chip starts at the edge of the 50 Ω output track; the far pad joins the ring by a stub
+        const e0 = w50 / 2, tg = [-s, c], cc = e0 + pkG / 2, T = [O[0] + tg[0] * (e0 + pkG + padL / 2), O[1] + tg[1] * (e0 + pkG + padL / 2)], Tr = [T[0] + c * (Rr - L), T[1] + s * (Rr - L)];
+        res.push({ x: O[0] + tg[0] * cc, y: O[1] + tg[1] * cc, len: pkL, w: pkW, ang: a * 180 / Math.PI, des: 'R1', v: ri >= 0 ? st.use[ri] : null });
+        pads(O[0] + tg[0] * cc, O[1] + tg[1] * cc, tg, 'R1');
         tr.push({ pts: [T, Tr], W: Math.min(0.5, w50), des: 'stub', Z: null, kind: 'stub' });
         outs.push(Math.atan2(Tr[1], Tr[0]));
       }
-      arcs.push({ R: Math.hypot(Rr, w50 / 2 + 1.8), a0: outs[0], a1: outs[N - 1], W: 0.35, des: 'jumper', jumper: true });
+      arcs.push({ R: Math.hypot(Rr, w50 / 2 + pkG + padL / 2), a0: outs[0], a1: outs[N - 1], W: 0.35, des: 'jumper', jumper: true });
       st.layoutNote = `<b>The dashed ring is the problem with a star:</b> it joins every resistor at one centre point, so it has to cross all ${N} output tracks. On a real board that is a jumper wire, a via to the back layer or an air bridge, and its extra length spoils the isolation at high frequency. Compare the tree arrangement.`;
     } else if (d.ways > 2) {
       // tree: each stage drawn like the 2-way divider, then 50 Ω tracks to the next stage
       const S = {}; d.stages.forEach(x => { S[x.name] = x; });
       const secOf = x => Array.from({ length: x.N }, (_, k) => [0, 1].map(br => line(byDes(`${x.name}.${x.wlab ? x.wlab.L[br][k] : 'TL' + (k + 1)}`))));
-      const geo = {}; let maxH = 0, maxWall = 0;
-      d.stages.forEach(x => {
-        const sec = secOf(x), maxW = Math.max(...sec.flat().map(l => l.W)), g = Math.max(1.6, maxW + 0.8);
-        const Ds = sec.map(([a, b]) => 2 * Math.min(a.L, b.L) / Math.PI);
-        let bulge = 0; sec.forEach(([a, b], k) => [a, b].forEach(ln => { const p = arc([0, g / 2], [Ds[k], g / 2], ln.L, [0, 1]); bulge = Math.max(bulge, Math.max(...p.map(q => q[1])) + ln.W / 2); }));
-        geo[x.name] = { sec, g, Ds, bulge, maxW, w: Ds.reduce((s2, v) => s2 + v, 0) };
-        maxH = Math.max(maxH, bulge); maxWall = Math.max(maxWall, maxW);
-      });
+      const geo = {}; let maxH = 0;
+      d.stages.forEach(x => { const sec = secOf(x), G = stageGeo(sec); geo[x.name] = { sec, G }; maxH = Math.max(maxH, G.bulge, G.fan + w50 / 2); });
       const pitch = Math.max(maxH + 2, 3 * w50 + 2, 5);
       // leaves on rows (output order), each stage centred between its two branches
       const leafY = d.leafOf.map((_, i) => i * pitch), key = (n, b) => d.leafOf.findIndex(l => l.stage === n && l.b === b);
@@ -602,36 +638,28 @@ ${diag}
       setY(d.stages[0]);
       const pmLen = {}; d.params.forEach((p, i) => { if (/^PM\.TL/.test(p.des)) pmLen[p.theta] = { L: ph[i].lamG / 4 * 1000 * p.theta / 90, i }; });
       const conn = [], tails = [];
+      const plen = pts => pts.slice(1).reduce((s2, p, i) => s2 + Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1]), 0);
       const draw = (x, xs, run) => {
-        const G = geo[x.name], yc = yin[x.name], g = G.g;
-        tr.push({ pts: [[xs, yc - g / 2], [xs, yc + g / 2]], W: w50, des: 'junction', Z: z0, kind: 'feed' });
-        let xx = xs;
-        G.sec.forEach(([a, b], k) => {
-          [[a, -1], [b, 1]].forEach(([ln, s]) => {
-            const pts = arc([xx, yc + s * g / 2], [xx + G.Ds[k], yc + s * g / 2], ln.L, [0, s]); add(pts, ln);
-            const top = pts.reduce((m, p) => Math.abs(p[1] - yc) > Math.abs(m[1] - yc) ? p : m, pts[0]);
-            refs.push({ x: top[0], y: top[1] + s * (ln.W / 2 + 1.2), t: ln.des });
-          });
-          xx += G.Ds[k];
-          if (x.rAfter ? x.rAfter[k] : true) { const rd = `${x.name}.R${k + 1}`, ri = byDes(rd); res.push({ x: xx, y: yc, len: g, des: rd, v: ri >= 0 ? st.use[ri] : null }); }
-        });
-        const off = G.maxW / 2 + w50 / 2 + 1.5;
-        [0, 1].forEach(b => {
-          const s = b ? 1 : -1, oy = yc + s * g / 2, Y = ty(x, b), xv = xx + off;
-          const pts = [[xx, oy], [xv, oy], [xv, Y]], len = off + Math.abs(Y - oy);
-          if (x.kids[b]) { const xn = xv + 1.5; pts.push([xn, Y]); tr.push({ pts, W: w50, des: 'link', Z: z0, kind: 'feed' }); draw(S[x.kids[b]], xn, run + len + 1.5); }
-          else { tr.push({ pts, W: w50, des: 'link', Z: z0, kind: 'feed' }); const i = key(x.name, b); conn[i] = run + len; tails[i] = { x: xv, y: Y }; }
+        const { sec } = geo[x.name], yc = yin[x.name];
+        const R = wstage(xs, yc, sec, x.rAfter, k => `${x.name}.R${k + 1}`, w50);
+        R.outs.forEach((o, b) => {
+          const Y = ty(x, b), xv = R.xe + w50 / 2 + 0.6, pts = o.start.concat([[xv, o.y], [xv, Y]]);
+          if (x.kids[b]) {
+            const kid = geo[x.kids[b]], xn = xv + w50 / 2 + 1.0;
+            pts.push([xn + kid.G.maxW / 2, Y]); tr.push({ pts, W: w50, des: 'link', Z: z0, kind: 'feed', cap: 'butt' });
+            draw(S[x.kids[b]], xn, run + plen(pts));
+          } else { tr.push({ pts, W: w50, des: 'link', Z: z0, kind: 'feed', cap: 'butt' }); const i = key(x.name, b); conn[i] = run + plen(pts); tails[i] = { x: xv, y: Y }; }
         });
       };
       draw(d.stages[0], 0, 0);
-      feed([[0, yin[d.stages[0].name]], [-FEED, yin[d.stages[0].name]]], 'Input');
+      feed([[geo[d.stages[0].name].G.maxW / 2, yin[d.stages[0].name]], [-FEED, yin[d.stages[0].name]]], 'Input', 'butt');
       // every output gets the same extra 50 Ω length besides its own phase-matching line
       const C = Math.max(...conn);
       tails.forEach((t, i) => {
         const ex = d.leafOf[i].extra, pm = ex ? pmLen[ex] : null, pL = pm ? pm.L : 0, pad = C - conn[i];
         let x = t.x;
-        if (pm) { add([[x, t.y], [x + pL, t.y]], line(pm.i)); refs.push({ x: x + pL / 2, y: t.y - ph[pm.i].W / 2 - 1.2, t: d.params[pm.i].des }); x += pL; }
-        feed([[x, t.y], [x + pad + FEED, t.y]], 'Output ' + (i + 1));
+        if (pm) { add([[x - w50 / 2, t.y], [x + pL, t.y]], line(pm.i), 'line', 'butt'); refs.push({ x: x + pL / 2, y: t.y - ph[pm.i].W / 2 - 1.2, t: d.params[pm.i].des }); x += pL; }
+        feed([[x - (pm ? 0 : w50 / 2), t.y], [x + pad + FEED, t.y]], 'Output ' + (i + 1), 'butt');
       });
       const pm = d.leafOf.some(l => l.extra);
       st.layoutNote = `The 50 Ω tracks between stages do not change the match, but they add delay. Here every output gets the same ${C.toFixed(1)} mm of extra 50 Ω track (shorter paths have longer tails)${pm ? ', on top of its own phase-matching line' : ''}, so the outputs stay in phase. On the real board you can meander the long tails.`;
@@ -641,24 +669,10 @@ ${diag}
         const pick = br => d.wlab ? line(byDes(d.wlab.L[br][k])) : line(d.params.findIndex(p => p.des === 'TL' + (k + 1)));
         sec.push([pick(0), pick(1)]);
       }
-      const maxW = Math.max(...sec.flat().map(l => l.W));
-      const g = Math.max(1.6, maxW + 0.8);                      // gap between the arm ends, where the resistor sits
-      feed([[0, 0], [-FEED, 0]], 'Input');
-      tr.push({ pts: [[0, -g / 2], [0, g / 2]], W: w50, des: 'junction', Z: z0, kind: 'feed' });
-      let x = 0, maxBulge = 0;
-      sec.forEach(([a, b], k) => {
-        const D = 2 * Math.min(a.L, b.L) / Math.PI;           // the shorter arm is a half circle; the longer one bulges more
-        [[a, -1], [b, 1]].forEach(([ln, s]) => {
-          const pts = arc([x, s * g / 2], [x + D, s * g / 2], ln.L, [0, s]); add(pts, ln);
-          const top = pts.reduce((m, p) => Math.abs(p[1]) > Math.abs(m[1]) ? p : m, pts[0]); maxBulge = Math.max(maxBulge, Math.abs(top[1]));
-          refs.push({ x: top[0], y: top[1] + s * (ln.W / 2 + 1.4), t: ln.des });
-        });
-        x += D;
-        const hasR = d.rAfter ? d.rAfter[k] : true;
-        if (hasR) { const ri = d.params.findIndex(p => p.kind === 'R' && p.des === 'R' + (k + 1)); res.push({ x, y: 0, len: g, des: 'R' + (k + 1), v: ri >= 0 ? st.use[ri] : null }); }
-      });
-      const off = maxW / 2 + w50 / 2 + 1.5, fan = Math.max(maxBulge * 0.6, g / 2 + 3 * w50);
-      [-1, 1].forEach((s, i) => feed([[x, s * g / 2], [x + off, s * g / 2], [x + off, s * fan], [x + off + FEED, s * fan]], 'Output ' + (i + 1)));
+      const R = wstage(0, 0, sec, d.rAfter, k => 'R' + (k + 1), w50);
+      feed([[R.G.maxW / 2, 0], [-FEED, 0]], 'Input', 'butt');
+      const fan = Math.max(R.G.fan, R.G.bulge * 0.6);
+      R.outs.forEach((o, i) => { const xv = R.xe + w50 / 2 + 0.6; feed(o.start.concat([[xv, o.y], [xv, o.s * fan], [xv + FEED, o.s * fan]]), 'Output ' + (i + 1), 'butt'); });
     } else if (d.circuit === 'branchline') {
       const N = d.N, Gs = Math.ceil(N / 2), gs = k => Math.min(k, N - 1 - k), gb = j => Math.min(j, N - j);
       const ser = k => line(byDes('TL' + (gs(k) + 1))), br = j => line(byDes('TL' + (Gs + gb(j) + 1)));
@@ -694,14 +708,14 @@ ${diag}
     const Lo = boardLayout(), [x0, y0, x1, y1] = Lo.box, wmin = st.cfg.sub.wmin;
     const span = Math.max(x1 - x0, y1 - y0), fs = Math.max(1.1, span / 48), pad = fs * 6;
     const vb = [x0 - pad, y0 - pad, x1 - x0 + 2 * pad, y1 - y0 + 2 * pad + fs * 4];
-    const col = t => t.kind === 'feed' || t.kind === 'stub' ? 'var(--cu-2)' : t.W < wmin ? 'var(--bad)' : 'var(--cu)';
-    const tip = t => t.kind === 'stub' ? 'Short track from the resistor to the centre-point jumper' : t.kind === 'feed' ? `${t.des === 'junction' ? 'Junction' : 'Feed line'}: ${num(t.Z)} Ω, ${t.W.toFixed(3)} mm wide` : `${t.des}: ${num(t.Z, 4)} Ω, ${t.W.toFixed(3)} mm wide, ${t.L.toFixed(2)} mm long${t.W < wmin ? ' (narrower than your fab limit)' : ''}`;
+    const col = t => t.kind === 'feed' || t.kind === 'stub' ? 'var(--cu-2)' : t.kind === 'pad' ? 'var(--cu)' : t.W < wmin ? 'var(--bad)' : 'var(--cu)';
+    const tip = t => t.kind === 'pad' ? `Solder pad for ${t.of} (${resPkg})` : t.kind === 'stub' ? 'Short track from the resistor to the centre-point jumper' : t.kind === 'feed' ? `${t.des === 'junction' ? 'Junction' : 'Feed line'}: ${num(t.Z)} Ω, ${t.W.toFixed(3)} mm wide` : `${t.des}: ${num(t.Z, 4)} Ω, ${t.W.toFixed(3)} mm wide, ${t.L.toFixed(2)} mm long${t.W < wmin ? ' (narrower than your fab limit)' : ''}`;
     let g = '';
-    Lo.tr.filter(t => t.kind === 'feed' || t.kind === 'stub').concat(Lo.tr.filter(t => t.kind !== 'feed' && t.kind !== 'stub')).forEach(t => { g += `<polyline points="${t.pts.map(p => p.join(',')).join(' ')}" fill="none" stroke="${col(t)}" stroke-width="${t.W}" stroke-linejoin="miter" stroke-linecap="square"><title>${tip(t)}</title></polyline>`; });
+    Lo.tr.filter(t => t.kind === 'feed' || t.kind === 'stub').concat(Lo.tr.filter(t => t.kind !== 'feed' && t.kind !== 'stub')).forEach(t => { g += `<polyline points="${t.pts.map(p => p.join(',')).join(' ')}" fill="none" stroke="${col(t)}" stroke-width="${t.W}" stroke-linejoin="miter" stroke-linecap="${t.cap || 'square'}"><title>${tip(t)}</title></polyline>`; });
     Lo.arcs.forEach(a => { const p0 = [a.R * Math.cos(a.a0), a.R * Math.sin(a.a0)], p1 = [a.R * Math.cos(a.a1), a.R * Math.sin(a.a1)], big = (a.a1 - a.a0) > Math.PI ? 1 : 0;
       if (a.jumper) { g += `<path d="M${p0.join(',')} A${a.R},${a.R} 0 ${big} 1 ${p1.join(',')}" fill="none" stroke="var(--ink)" stroke-width="${fs * 0.12}" stroke-dasharray="${fs * 0.5} ${fs * 0.35}"><title>Centre point: a jumper wire joining every resistor. It crosses the output tracks.</title></path><text x="${(a.R + fs * 0.8) * Math.cos((a.a0 + a.a1) / 2)}" y="${(a.R + fs * 0.8) * Math.sin((a.a0 + a.a1) / 2)}" font-size="${fs * 0.9}" class="lt">jumper</text>`; return; }
       g += `<path d="M${p0.join(',')} A${a.R},${a.R} 0 ${big} 1 ${p1.join(',')}" fill="none" stroke="${a.W < wmin ? 'var(--bad)' : 'var(--cu)'}" stroke-width="${a.W}"><title>${a.des}: ${num(a.Z, 4)} Ω, ${a.W.toFixed(3)} mm wide, ${a.L.toFixed(2)} mm along the ring</title></path>`; });
-    Lo.res.forEach(r => { const y = r.y || 0; g += `<rect x="${r.x - 0.4}" y="${y - r.len / 2 - 0.15}" width="0.8" height="${r.len + 0.3}" fill="var(--res)" stroke="var(--ink)" stroke-width="${fs * 0.06}"${r.ang != null ? ` transform="rotate(${r.ang} ${r.x} ${y})"` : ''}><title>${r.des}${r.v ? ': ' + fmtR(r.v) : ''} (0603 chip)</title></rect>${r.ang != null ? '' : `<text x="${r.x + 1}" y="${y + fs * 0.35}" font-size="${fs}" class="lt">${r.des}</text>`}`; });
+    Lo.res.forEach(r => { const y = r.y || 0; const rw = r.w || 0.8; g += `<rect x="${r.x - rw / 2}" y="${y - r.len / 2}" width="${rw}" height="${r.len}" fill="var(--res)" stroke="var(--ink)" stroke-width="${fs * 0.06}"${r.ang != null ? ` transform="rotate(${r.ang} ${r.x} ${y})"` : ''}><title>${r.des}${r.v ? ': ' + fmtR(r.v) : ''} (${resPkg} chip)</title></rect>${r.ang != null ? '' : `<text x="${r.x + 1}" y="${y + fs * 0.35}" font-size="${fs}" class="lt">${r.des}</text>`}`; });
     Lo.ports.forEach(p => { g += `<circle cx="${p.x}" cy="${p.y}" r="${fs * 0.45}" fill="var(--surface)" stroke="var(--ink)" stroke-width="${fs * 0.1}"/><text x="${p.x}" y="${p.y + (p.y > (y0 + y1) / 2 ? 1.9 * fs : -1.1 * fs)}" font-size="${fs}" text-anchor="middle" class="lp">${p.name}</text>`; });
     Lo.refs.forEach(r => { g += `<text x="${r.x}" y="${r.y + fs * 0.35}" font-size="${fs * 0.9}" text-anchor="${r.a || 'middle'}" class="lt">${r.t}</text>`; });
     // scale bar
@@ -715,13 +729,13 @@ ${diag}
   /* ---------- layout export: DXF and KiCad footprint, from the same shapes as the preview ---------- */
   // Each track becomes one closed outline: the centreline offset by half the width on each side,
   // mitred at bends and squared off at the ends (like the preview's square line caps).
-  function outline(pts, W) {
+  function outline(pts, W, cap) {
     const P = pts.filter((p, i) => i === 0 || Math.hypot(p[0] - pts[i - 1][0], p[1] - pts[i - 1][1]) > 1e-9);
     if (P.length < 2) return null;
     const n = P.length, h = W / 2;
     const dir = i => { const a = P[i], b = P[i + 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]); return [(b[0] - a[0]) / L, (b[1] - a[1]) / L]; };
-    const d0 = dir(0), dn = dir(n - 2), Q = P.map(p => p.slice());
-    Q[0] = [P[0][0] - d0[0] * h, P[0][1] - d0[1] * h]; Q[n - 1] = [P[n - 1][0] + dn[0] * h, P[n - 1][1] + dn[1] * h];
+    const d0 = dir(0), dn = dir(n - 2), Q = P.map(p => p.slice()), e = cap === 'butt' ? 0 : h;
+    Q[0] = [P[0][0] - d0[0] * e, P[0][1] - d0[1] * e]; Q[n - 1] = [P[n - 1][0] + dn[0] * e, P[n - 1][1] + dn[1] * e];
     const L = [], R = [];
     for (let i = 0; i < n; i++) {
       let nx, ny, s = 1;
@@ -739,13 +753,13 @@ ${diag}
   function layoutShapes() {
     st.layoutNote = '';
     const Lo = boardLayout(), copper = [], jumpers = [], sites = [];
-    Lo.tr.forEach(t => { const o = outline(t.pts, t.W); if (o) copper.push({ pts: o, des: t.des }); });
+    Lo.tr.forEach(t => { const o = outline(t.pts, t.W, t.cap); if (o) copper.push({ pts: o, des: t.des }); });
     Lo.arcs.forEach(a => {
       const k = Math.max(8, Math.ceil(Math.abs(a.a1 - a.a0) / (Math.PI / 90))), c = Array.from({ length: k + 1 }, (_, i) => { const t = a.a0 + (a.a1 - a.a0) * i / k; return [a.R * Math.cos(t), a.R * Math.sin(t)]; });
       if (a.jumper) jumpers.push(c); else { const o = outline(c, a.W); if (o) copper.push({ pts: o, des: a.des }); }
     });
     Lo.res.forEach(r => {
-      const y = r.y || 0, an = (r.ang || 0) * Math.PI / 180, ca = Math.cos(an), sa = Math.sin(an), hw = 0.4, hl = r.len / 2 + 0.15;
+      const y = r.y || 0, an = (r.ang || 0) * Math.PI / 180, ca = Math.cos(an), sa = Math.sin(an), hw = (r.w || 0.8) / 2, hl = r.len / 2;
       const rot = ([u2, v]) => [r.x + u2 * ca - v * sa, y + u2 * sa + v * ca];
       sites.push({ des: r.des, v: r.v, pts: [[-hw, -hl], [hw, -hl], [hw, hl], [-hw, hl]].map(rot), at: [r.x, y], ang: r.ang || 0, len: r.len });
     });
@@ -1394,8 +1408,9 @@ ${diag}
       <div class="schem scroll">${schematic()}</div></div>
     ${d.lumped ? '' : (() => { st.layoutNote = ''; const L = layoutSvg(); return `<div class="blk"><h3>Board layout, to scale</h3>
       <p class="sub">Top view of the copper${cfg.tech === 'sl' ? ' on the inner layer' : ''}, drawn from the real widths and lengths. Hover a track for its numbers. Copper area about <b>${L.size[0].toFixed(1)} × ${L.size[1].toFixed(1)} mm</b>, plus connectors. Feed lines are ${num(cfg.z0)} Ω (${L.w50.toFixed(2)} mm).${L.narrow ? ' <b style="color:var(--bad)">Red tracks are narrower than your fab limit.</b>' : ''}</p>
+      ${d.circuit === 'wilkinson' ? `<label class="mini" style="max-width:300px;margin-bottom:8px">Resistor size<select id="respkg">${[['0402', '0.5 mm gap'], ['0603', '0.8 mm gap'], ['0805', '1.0 mm gap'], ['1206', '1.6 mm gap']].map(([k, t]) => `<option value="${k}" ${resPkg === k ? 'selected' : ''}>${k} (${t} in the copper)</option>`).join('')}</select></label>` : ''}
       <div class="board">${L.svg}</div>
-      <p class="note">A preview, not a finished layout: folds are drawn square, ${d.circuit === 'wilkinson' ? 'resistors are 0603 chips, ' : ''}and junction and bend effects are not corrected. Mitre the corners and check the layout in an EM simulator before ordering.${st.layoutNote ? ' ' + st.layoutNote : ''}</p>
+      <p class="note">A preview, not a finished layout: folds are drawn square, ${d.circuit === 'wilkinson' ? `resistors are ${resPkg} chips across a ${({ '0402': 0.5, '0603': 0.8, '0805': 1.0, '1206': 1.6 })[resPkg]} mm copper gap, ` : ''}and junction and bend effects are not corrected. Mitre the corners and check the layout in an EM simulator before ordering.${st.layoutNote ? ' ' + st.layoutNote : ''}</p>
       <div class="noprint" style="margin-top:12px"><b style="font-size:14px">Take the copper to your PCB tool</b>
         <p class="sub" style="margin:4px 0 8px">Exactly the copper drawn above, in millimetres${cfg.tech === 'sl' ? ' (it belongs on the inner layer)' : ''}. For EasyEDA use the EasyEDA file and open it with <b>File → Open → EasyEDA…</b> (tested in EasyEDA Standard 6.5): the copper comes in as solid filled regions on the top layer, and the resistor sites are thin lines on the Document layer. Copy the copper into your own board from there. A DXF only comes into EasyEDA as outlines. DXF is for Altium, KiCad and other CAD tools: import the COPPER layer onto top copper, and use RESISTORS as a guide for where the chips go. The KiCad footprint has the copper, a pad at each port and the resistor sites marked, ready to drop onto a board.</p>
         <div class="row"><button type="button" class="btn" id="lx-easyeda">Download EasyEDA (.json)</button><button type="button" class="btn" id="lc-easyeda">Copy</button><button type="button" class="btn" id="lx-dxf">Download DXF</button><button type="button" class="btn" id="lc-dxf">Copy</button><button type="button" class="btn" id="lx-kicad">Download KiCad footprint (.kicad_mod)</button><button type="button" class="btn" id="lc-kicad">Copy</button></div>
@@ -1554,6 +1569,7 @@ ${diag}
         try { navigator.clipboard.writeText(f.text).then(() => { msg.textContent = `Copied. Paste into a text file and save it as ${f.name}.`; }, () => { msg.textContent = 'Copy blocked here. Use Download on the GitHub site.'; }); }
         catch (e) { msg.textContent = 'Copy blocked here. Use Download on the GitHub site.'; } });
     });
+    const rp = $('respkg'); if (rp) rp.addEventListener('change', e => { resPkg = e.target.value; try { localStorage.setItem('rfcd-respkg', resPkg); } catch (er) {} render(); });
     const sa = $('showall'); if (sa) sa.addEventListener('change', e => { showAll = e.target.checked; render(); });
     sheet.querySelectorAll('.tabs button').forEach(bt => bt.addEventListener('click', () => {
       tab = bt.id.slice(4);
