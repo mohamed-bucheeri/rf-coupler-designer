@@ -128,6 +128,8 @@ h1 { font-size: clamp(22px, 2.6vw, 28px); line-height: 1.2; font-weight: 700; le
 
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); border: 1px solid var(--rule); border-radius: 8px; overflow: hidden; margin-top: 18px; }
 .tile { padding: 12px 14px; display: flex; flex-direction: column; gap: 2px; border-right: 1px solid var(--rule); border-bottom: 1px solid var(--rule); margin: 0 -1px -1px 0; }
+@media (min-width: 561px) { .tiles:has(> .tile:nth-child(6):last-child) { grid-template-columns: repeat(3, 1fr); } }   /* six results: two rows of three */
+@media (max-width: 560px) { .tile .v { font-size: 19px !important; } }
 .tile .k { font-size: 12.5px; color: var(--ink-3); }
 .tile .v { font: 600 22px/1.2 var(--f-mono); letter-spacing: -.02em; }
 .tile .v small { font-size: 13px; font-weight: 500; color: var(--ink-3); margin-left: 3px; }
@@ -173,7 +175,8 @@ td.dim { color: var(--ink-3); }
 .btn:hover { border-color: var(--ink-3); background: var(--sunk); }
 
 .schem { background: var(--sunk); border-radius: 8px; padding: 10px; }
-.schem svg { display: block; margin: 0 auto; max-width: none; }
+.schem svg { display: block; margin: 0 auto; max-width: 100%; height: auto; min-width: calc(var(--w, 0px) * .8); }   /* shrinks to fit, down to 80%; a wider drawing scrolls */
+@media (max-width: 560px) { .schem svg { min-width: var(--w, 0px); } }   /* on a phone: full size, scroll sideways */
 .schem .w { stroke: var(--ink); stroke-width: 1.5; fill: none; stroke-linecap: round; stroke-linejoin: round; }
 .schem .body { fill: var(--surface); }
 .schem .tl { fill: var(--surface); }
@@ -269,7 +272,7 @@ html.printing .ptitle { font-size: 16px; border-bottom: 2px solid var(--ink); pa
 html.printing #pane-perf { break-before: page; }
 html.printing .ptitle { break-after: avoid; } html.printing .blk, html.printing .tile, html.printing tr, html.printing .yield, html.printing .steps > li { break-inside: avoid; }
 html.printing .scroll { overflow: visible !important; }
-html.printing .schem svg, html.printing .board svg { max-width: 100%; height: auto; }
+html.printing .schem svg, html.printing .board svg { max-width: 100%; height: auto; min-width: 0; }
 html.printing .board svg { max-height: 330px; }
 html.printing .tiles { grid-template-columns: repeat(3, 1fr); }
 html.printing .pin table { font-size: 12px; margin-top: 10px; } html.printing .pin td:first-child { color: var(--ink-3); padding-right: 14px; white-space: nowrap; }

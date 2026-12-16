@@ -1190,7 +1190,7 @@ ${diag}
         ext(x2 + (dir[0] > 0 ? 14 + label.length * 7.2 : 10), y2 + 10);
       },
       raw(h) { p.push(h); }, ext,
-      svg() { return `<svg width="${Math.ceil(W + 14)}" height="${Math.ceil(H + 14)}" viewBox="0 0 ${Math.ceil(W + 14)} ${Math.ceil(H + 14)}" role="img" aria-label="Schematic">${p.join('')}</svg>`; }
+      svg() { return `<svg width="${Math.ceil(W + 14)}" height="${Math.ceil(H + 14)}" viewBox="0 0 ${Math.ceil(W + 14)} ${Math.ceil(H + 14)}" style="--w:${Math.ceil(W + 14)}px" role="img" aria-label="Schematic">${p.join('')}</svg>`; }
     };
     return s;
   }
