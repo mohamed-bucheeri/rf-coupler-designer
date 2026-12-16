@@ -108,9 +108,12 @@ const RF = (() => {
 
   /* ---------- nodal S-parameter simulator ---------- */
   // net = { n, ports:[node...], z0, els:[{t:'R'|'L'|'C'|'TL', a, b, v, q, z, th0, f0, len, m}] }, node 0 = ground
+  // the working matrices are kept between calls (one set per size): a design run needs a few hundred thousand of them
+  const simBuf = {};
   function simulate(net, f) {
     const n = net.n, w = 2 * Math.PI * f, np = net.ports.length, z0 = net.z0;
-    const Yr = new Float64Array(n * n), Yi = new Float64Array(n * n);
+    const bk = n * 64 + np, buf = simBuf[bk] || (simBuf[bk] = [new Float64Array(n * n), new Float64Array(n * n), new Float64Array(n * np), new Float64Array(n * np)]);
+    const Yr = buf[0].fill(0), Yi = buf[1].fill(0);
     const els = net.els;
     for (let k = 0; k < els.length; k++) {
       const e = els[k], a = e.a - 1, b = e.b - 1;
@@ -135,7 +138,7 @@ const RF = (() => {
         continue;
       }
       if (e.t === 'R') gr = 1 / e.v;
-      else if (e.t === 'L') { const x = w * e.v, r = e.q ? x / e.q : 0, d = r * r + x * x; gr = r / d; gi = -x / d; }
+      else if (e.t === 'L') { const x = w * e.v, r = (e.r || 0) + (e.q ? x * (e.qf == null ? 1 : e.qf) / e.q : 0), d = r * r + x * x; gr = r / d; gi = -x / d; }
       else { const bb = w * e.v; gr = e.q ? bb / e.q : 0; gi = bb; }
       if (a >= 0) { Yr[a * n + a] += gr; Yi[a * n + a] += gi; }
       if (b >= 0) { Yr[b * n + b] += gr; Yi[b * n + b] += gi; }
@@ -143,7 +146,7 @@ const RF = (() => {
     }
     for (let p = 0; p < np; p++) { const i = net.ports[p] - 1; Yr[i * n + i] += 1 / z0; }
     // solve Y X = E for unit currents at each port (Gaussian elimination, partial pivoting)
-    const Br = new Float64Array(n * np), Bi = new Float64Array(n * np);
+    const Br = buf[2].fill(0), Bi = buf[3].fill(0);
     for (let p = 0; p < np; p++) Br[(net.ports[p] - 1) * np + p] = 1;
     for (let c = 0; c < n; c++) {
       let piv = c, best = -1;
@@ -192,18 +195,25 @@ const RF = (() => {
       }
       return { s11: dB(S, 1, 1), s22, iso, thru: hi, coup: lo, imb: hi - lo, phErr: pmax - pmin, nway: S.np - 1 };
     }
+    if (circuit === 'wideq') {
+      // wideband 90° splitter: 3 ports. Output 2 (high-pass arm) should lead output 1 (low-pass arm) by 90°.
+      const a = dB(S, 2, 1), b = dB(S, 3, 1), dph = wrap(ph(S, 3, 1) - ph(S, 2, 1));
+      return { s11: dB(S, 1, 1), s22: Math.max(dB(S, 2, 2), dB(S, 3, 3)), iso: dB(S, 3, 2), thru: a, coup: b, imb: Math.abs(a - b), phErr: Math.abs(wrap(dph - 90)), dph };
+    }
     if (circuit === 'wilkinson') {
       const a = dB(S, 2, 1), b = dB(S, 3, 1);
       return { s11: dB(S, 1, 1), s22: Math.max(dB(S, 2, 2), dB(S, 3, 3)), iso: dB(S, 3, 2), thru: a, coup: b, imb: Math.abs(a - b - split), phErr: Math.abs(wrap(ph(S, 2, 1) - ph(S, 3, 1))) };
     }
     const a = dB(S, 2, 1), b = dB(S, 3, 1), dph = wrap(ph(S, 2, 1) - ph(S, 3, 1));
     const phErr = (circuit === 'branchline' || circuit === 'coupled') ? Math.abs(Math.abs(dph) - 90) : Math.abs(dph);
-    return { s11: dB(S, 1, 1), s22: dB(S, 2, 2), iso: dB(S, 4, 1), thru: a, coup: b, imb: Math.abs(a - b - split), phErr };
+    return { s11: dB(S, 1, 1), s22: dB(S, 2, 2), iso: dB(S, 4, 1), thru: a, coup: b, imb: Math.abs(a - b - split), phErr, dph };
   }
-  // how far a single frequency point is from the spec, in dB-like units. <= 0 means it passes.
+  // how far a single frequency point is from the spec, as one score for the optimiser: dB of match or isolation,
+  // dB of imbalance × 6, and degrees of phase share one scale. Never show this number to the user as dB. <= 0 passes.
   function violation(circuit, F, spec) {
     if (F.nway) return Math.max(Math.max(F.s11, F.s22, F.iso) + spec.rl, (F.imb - spec.imb) * 6, F.phErr - spec.ph);
     if (circuit === 'wilkinson') return spec.split ? Math.max(Math.max(F.s11, F.s22, F.iso) + spec.rl, (F.imb - spec.imb) * 6) : Math.max(F.s11, F.s22, F.iso) + spec.rl;
+    if (circuit === 'wideq') return Math.max(Math.max(F.s11, F.s22, F.iso) + spec.rl, (F.imb - spec.imb) * 6, F.phErr - spec.ph);
     return Math.max(F.s11 + spec.rl, F.iso + spec.rl, (F.imb - spec.imb) * 6, (F.phErr - spec.ph));
   }
   function bandSummary(circuit, net, freqs, spec) {
@@ -227,7 +237,8 @@ const RF = (() => {
     const pop = [], val = [];
     for (let i = 0; i < NP; i++) {
       const x = new Float64Array(d);
-      for (let j = 0; j < d; j++) x[j] = (i === 0 && x0) ? Math.min(hi[j], Math.max(lo[j], x0[j])) : lo[j] + rnd() * (hi[j] - lo[j]);
+      const sd = i === 0 ? x0 : opts.also && i <= opts.also.length ? opts.also[i - 1] : null;   // known starting points, then random ones
+      for (let j = 0; j < d; j++) x[j] = sd ? Math.min(hi[j], Math.max(lo[j], sd[j])) : lo[j] + rnd() * (hi[j] - lo[j]);
       pop.push(x); val.push(cost(x));
     }
     let best = 0; for (let i = 1; i < NP; i++) if (val[i] < val[best]) best = i;
@@ -815,6 +826,41 @@ const RF = (() => {
       d.n = 4 + 2 * (N - 1); d.ports = clPorts(N);
       structure = add => { for (let s = 0; s < N; s++) add.CL(clNodes(s, N), iK); };
       d.portNames = ['Input', 'Through', 'Coupled', 'Isolated'];
+    } else if (circuit === 'wideq') {
+      // Wideband 90° splitter (lumped only): an N-section Wilkinson, then a low-pass π in one arm (it delays) and a
+      // high-pass T in the other (it advances). Each arm is designed for 45° at the geometric centre of the band. As the
+      // frequency changes both phases move the same way, so their difference stays near 90°.
+      const N = cfg.sections || 2, proto = wilkPrototype(N, cfg.f1, cfg.f2, z0), fg = Math.sqrt(cfg.f1 * cfg.f2), wg = 2 * Math.PI * fg, t22 = Math.tan(Math.PI / 8), s45 = Math.SQRT1_2;
+      const Llp = z0 * s45 / wg, Clp = t22 / (wg * z0), Chp = 1 / (wg * z0 * t22), Lhp = z0 / (wg * s45);
+      d.N = N; d.fg = fg; d.proto = Object.assign({ Llp, Clp, Chp, Lhp }, proto);
+      const pos = k => N === 1 ? '' : `, section ${k + 1}${k === 0 ? ' (input side)' : k === N - 1 ? ' (output side)' : ''}`, iL = [], iC = [], iCi = [], iR = [];
+      for (let k = 0; k < N; k++) iL.push(P(`L${k + 1}`, 'L', 'Splitter: series inductor' + pos(k), 2 * m, cellL(proto.Z[k])));
+      const iLl = P(`L${N + 1}`, 'L', 'Low-pass arm: series inductor', 1, Llp), iLh = P(`L${N + 2}`, 'L', 'High-pass arm: inductor to ground', 1, Lhp);
+      iC.push(P('C0', 'C', 'Splitter: shunt capacitor at the input', 1, 2 * cellC(proto.Z[0])));
+      for (let k = 0; k < N - 1; k++) iC.push(P(`C${k + 1}`, 'C', `Splitter: shunt capacitor after section ${k + 1}`, 2, cellC(proto.Z[k]) + cellC(proto.Z[k + 1])));
+      const iCa = P(`C${N}`, 'C', 'Shunt capacitor where the low-pass arm starts', 1, cellC(proto.Z[N - 1]) + Clp, { lo: 12 });
+      const iCb = P(`C${N + 1}`, 'C', 'Shunt capacitor where the high-pass arm starts', 1, cellC(proto.Z[N - 1]), { lo: 25 });
+      const iCo = P(`C${N + 2}`, 'C', 'Low-pass arm: shunt capacitor at the output', 1, Clp);
+      const iCs = P(`C${N + 3}`, 'C', 'High-pass arm: series capacitor, splitter side', 1, Chp), iCt = P(`C${N + 4}`, 'C', 'High-pass arm: series capacitor, output side', 1, Chp);
+      if (m > 1) for (let k = 0; k < N; k++) iCi.push(P(`C${N + 5 + k}`, 'C', `Splitter: shunt capacitor between the ${m} inductors of section ${k + 1}`, 2 * (m - 1), 2 * cellC(proto.Z[k])));
+      for (let k = 0; k < N; k++) iR.push(P(`R${k + 1}`, 'R', 'Isolation resistor between the two arms' + (N > 1 ? `, after section ${k + 1}` : ''), 1, proto.R[k]));
+      const node = (br, k, c) => 2 + br * N * m + k * m + c, E = br => node(br, N - 1, m - 1), n1 = 2 + 2 * N * m, n2 = n1 + 1, n3 = n1 + 2;
+      d.n = n3; d.ports = [1, n1, n3];
+      structure = add => {
+        add.C(1, 0, iC[0]);
+        for (let br = 0; br < 2; br++) { let prev = 1; for (let k = 0; k < N; k++) for (let c = 0; c < m; c++) { const nd = node(br, k, c); add.L(prev, nd, iL[k]); add.C(nd, 0, c < m - 1 ? iCi[k] : k < N - 1 ? iC[k + 1] : br ? iCb : iCa); prev = nd; } }
+        for (let k = 0; k < N; k++) add.R(node(0, k, m - 1), node(1, k, m - 1), iR[k]);
+        add.L(E(0), n1, iLl); add.C(n1, 0, iCo);
+        add.C(E(1), n2, iCs); add.L(n2, 0, iLh); add.C(n2, n3, iCt);
+      };
+      // drawing plan, shared by the page schematic and the Qucs-S export
+      const Sx = 250, J = 80, yt = 240, yb = 520, x0 = 200, sch = d.sch = { pos: {}, portDir: {}, shunt: {}, rowFirst: {}, jog: {}, jogLen: J, names: {} };
+      sch.pos[1] = [x0, (yt + yb) / 2]; sch.jog[1] = true; sch.portDir[1] = 'L'; sch.shunt[1] = ['D', 'U'];
+      for (let br = 0; br < 2; br++) for (let k = 0; k < N; k++) for (let c = 0; c < m; c++) { const nd = node(br, k, c); sch.pos[nd] = [x0 + J + (k * m + c + 1) * Sx, br ? yb : yt]; sch.shunt[nd] = br ? ['D'] : ['U']; }
+      const xe = x0 + J + N * m * Sx;
+      sch.pos[n1] = [xe + Sx, yt]; sch.shunt[n1] = ['U']; sch.portDir[n1] = 'R';
+      sch.pos[n2] = [xe + Sx, yb]; sch.shunt[n2] = ['D']; sch.pos[n3] = [xe + 2 * Sx, yb]; sch.portDir[n3] = 'R';
+      d.portNames = ['Input', 'Output 0°', 'Output +90°'];
     } else {   // rat-race: ring order 2 - 1 - 3 - 4 - (three quarter-waves) - back to 2
       // Unequal: output A (port 2) gets `split` dB more. Arms next to the louder output are the lower impedance.
       const k = Math.pow(10, -split / 20), Zx = d.unequal ? z0 * Math.sqrt(1 + k * k) : Math.SQRT2 * z0, Zy = d.unequal ? Zx / k : Zx;
@@ -904,7 +950,12 @@ const RF = (() => {
     d.build = (values, opts = {}) => {
       const els = [], parts = cfg.parts || {}, jit = opts.jit;
       const add = {
-        L: (a, b, i) => els.push({ t: 'L', a, b, p: i, v: values[i] * (jit ? jit('L') : 1), q: opts.real ? parts.qL : 0 }),
+        L: (a, b, i) => {
+          const v = values[i] * (jit ? jit('L') : 1);
+          if (!opts.real) { els.push({ t: 'L', a, b, p: i, v, q: 0 }); return; }
+          const kit = parts.lres > 0 && parts.lmax > 0 ? lMake(values[i], parts).kit : 0;   // share of this inductor that comes from the kit
+          els.push({ t: 'L', a, b, p: i, v, q: parts.qL, qf: 1 - kit, r: kit ? parts.lres * kit * values[i] / parts.lmax : 0 });
+        },
         C: (a, b, i) => els.push({ t: 'C', a, b, p: i, v: values[i] * (jit ? jit('C') : 1), q: opts.real ? parts.qC : 0 }),
         R: (a, b, i) => els.push({ t: 'R', a, b, p: i, v: values[i] * (jit ? jit('R') : 1) }),
         CL: (nodes, i) => {
@@ -937,32 +988,115 @@ const RF = (() => {
     };
     d.round = values => values.map((v, i) => {
       const k = params[i].kind, parts = cfg.parts || {};
-      return k === 'R' ? roundE(v, parts.rSeries || 'E24') : (k === 'Z' || k === 'K') ? v : roundE(v, parts.lcSeries || 'E24');
+      return k === 'R' ? roundE(v, parts.rSeries || 'E24') : (k === 'Z' || k === 'K') ? v : k === 'L' ? stepL(v, parts, 0) : roundE(v, parts.lcSeries || 'E24');
     });
     return d;
   }
 
+  /* ---------- the inductors you have: single values (stock) and/or a kit with every standard value up to lmax ---------- */
+  const limited = parts => !!(parts && (parts.lmax > 0 || (parts.stock && parts.stock.length)));
+  // Every inductance that can be made from them, with as few parts in series as possible.
+  // Each entry: v total, n how many parts, p the parts (largest first), kit the share of v that comes from the kit.
+  const lCache = {};
+  function lTable(parts) {
+    const stock = parts.stock || [], lmax = parts.lmax || 0, series = parts.lcSeries || 'E24', key = [lmax, stock.join(), series].join('|');
+    if (lCache[key]) return lCache[key];
+    const tab = SERIES[series], kit = [], best = new Map();
+    if (lmax > 0) {
+      const top = Math.floor(Math.log10(lmax) + 1e-9);
+      for (let dec = top - 3; dec <= top; dec++) tab.forEach(c => { const u = parseFloat((c * 10 ** dec).toPrecision(4)); if (u < lmax * 0.9999) kit.push(u); });
+      kit.push(lmax);
+    }
+    // ps: list of [value, 1 if from the kit]
+    const put = ps => {
+      const v = parseFloat(ps.reduce((s, q) => s + q[0], 0).toPrecision(6)), k = ps.reduce((s, q) => s + (q[1] ? q[0] : 0), 0) / v, old = best.get(v);
+      if (!old || ps.length < old.n || (ps.length === old.n && k < old.kit)) best.set(v, { v, n: ps.length, p: ps.map(q => q[0]).sort((x, y) => y - x), kit: k });
+    };
+    stock.forEach(s => put([[s, 0]])); kit.forEach(u => put([[u, 1]]));
+    // chains of equal kit parts, as short as possible
+    for (let n = 2; n <= 10 && lmax; n++) kit.forEach(u => { if (n * u > (n - 1) * lmax * 1.0001) put(Array(n).fill([u, 1])); });
+    // chains that use the single values: any mix of them and the biggest kit part, or one of them plus one kit part
+    if (stock.length) {
+      const base = stock.map(s => [s, 0]).concat(lmax ? [[lmax, 1]] : []), grow = (ps, from) => { if (ps.length > 1 && ps.some(q => !q[1])) put(ps); if (ps.length < 4) for (let i = from; i < base.length; i++) grow(ps.concat([base[i]]), i); };
+      grow([], 0);
+      stock.forEach(s => kit.forEach(u => { if (u > 0.1 * s) put([[s, 0], [u, 1]]); }));
+    }
+    // a longer chain is pointless when a shorter one gives (almost) the same value
+    const all = [...best.values()].sort((x, y) => x.v - y.v);
+    return lCache[key] = all.filter(e => !all.some(q => q !== e && q.n < e.n && Math.abs(q.v / e.v - 1) < 0.02));
+  }
+  // the nearest inductance that can be made (index into the table)
+  function lIndex(v, T) {
+    let a = 0, b = T.length - 1; while (b - a > 1) { const c = (a + b) >> 1; if (T[c].v <= v) a = c; else b = c; }
+    return Math.abs(Math.log(T[a].v / v)) <= Math.abs(Math.log(T[b].v / v)) ? a : b;
+  }
+  function lMake(v, parts) { if (!limited(parts)) return { v, n: 1, p: [v], kit: 0 }; const T = lTable(parts); return T[lIndex(v, T)]; }
+  const chainN = (v, parts) => lMake(v, parts).n;
+  // small cost per extra inductor on the board, so a chain is only used when it really helps the response
+  const CHAIN_COST = 0.2;
+  const chainCost = (d, v) => { const parts = d.cfg.parts; return d.lumped && limited(parts) ? CHAIN_COST * d.params.reduce((a, p, i) => a + (p.kind === 'L' ? p.count * (chainN(v[i], parts) - 1) : 0), 0) : 0; };
+  // nearest usable inductor value to v, moved k places along the list
+  function stepL(v, parts, k) {
+    if (!limited(parts)) return k ? stepE(v, (parts && parts.lcSeries) || 'E24', k) : roundE(v, (parts && parts.lcSeries) || 'E24');
+    const T = lTable(parts); return T[Math.max(0, Math.min(T.length - 1, lIndex(v, T) + k))].v;
+  }
+
+  /* ---------- checked designs ----------
+     Values picked once, offline, by a longer search than a web page can do: 2560 inductor sets from the same parts, then
+     the capacitors and resistors tuned so that as many random builds as possible pass (not only the perfect one).
+     Then checked in Qucs-S and with an EM simulation (openEMS) of the copper of a real-size FR-4 board.
+     em: worst figures of that EM simulation across the band; builds: share of random builds that pass on the EM board
+     (L and C ±5 %, R ±1 %, inductor Q 12 to 40, up to 3 pF across each big inductor). */
+  const CHECKED = [{
+    circuit: 'wideq', sections: 3, cells: 1, f1: 10e6, f2: 30e6, z0: 50, need: [470e-9, 270e-9], spec: { rl: 15, imb: 1, ph: 10 },
+    v: { L1: 470e-9, L2: 470e-9, L3: 470e-9, L4: 270e-9, L5: 940e-9, C0: 68e-12, C1: 68e-12, C2: 82e-12, C3: 120e-12, C4: 4.7e-12, C5: 33e-12, C6: 390e-12, C7: 390e-12, R1: 150, R2: 470, R3: 180 },
+    em: { swr: 1.35, s11: -17.6, s22: -16.6, iso: -16.0, imb: 0.74, ph: [82.1, 96.0], out: [-4.37, -3.54] }, builds: 0.83,
+    noR: { swr: 3.35, iso: -6.6 }, board: '50 × 25 mm, 1.6 mm FR-4, solid ground underneath'
+  }];
+  const near = (a, b, tol) => Math.abs(a / b - 1) < tol;
+  // a checked design that fits these inputs exactly, or null
+  function checkedDesign(d) {
+    const c = d.cfg, P = c.parts || {};
+    if (!d.lumped || !limited(P)) return null;
+    const have = L => (P.stock || []).some(s => near(s, L, 0.011)) || (P.lmax > 0 && P.lmax > 0.995 * L);
+    const k = CHECKED.find(q => q.circuit === d.circuit && q.sections === d.N && q.cells === d.m && near(c.f1, q.f1, 0.01) && near(c.f2, q.f2, 0.01) && near(c.z0, q.z0, 0.01)
+      && c.spec.rl <= q.spec.rl && c.spec.imb >= q.spec.imb && c.spec.ph >= q.spec.ph && q.need.every(have));
+    return k ? Object.assign({}, k, { values: d.params.map(p => k.v[p.des]) }) : null;
+  }
+  // the same circuit at another frequency or impedance is a good place to start a search
+  function scaledStart(d) {
+    const c = d.cfg, r = c.f2 / c.f1, k = CHECKED.find(q => q.circuit === d.circuit && q.sections === d.N && q.cells === d.m && Math.abs(Math.log(r / (q.f2 / q.f1))) < 0.3);
+    if (!k) return null;
+    const s = Math.sqrt(k.f1 * k.f2 / (c.f1 * c.f2)), z = c.z0 / k.z0;
+    return d.params.map(p => k.v[p.des] * (p.kind === 'L' ? s * z : p.kind === 'C' ? s / z : z));
+  }
+
   /* ---------- band optimiser for a design (lumped values, or lines + resistors) ---------- */
-  function makeOptimiser(d, spec, seedVals) {
-    const { cfg, params } = d, x0 = (seedVals || d.seed).map(Math.log);
-    const idx = params.map((p, i) => i).filter(i => d.lumped || params[i].kind === 'R' || d.circuit !== 'ratrace');
+  // opts.lockL: second pass with the inductors fixed at values the user can really make, re-tuning everything else around them
+  function makeOptimiser(d, spec, seedVals, opts = {}) {
+    const { cfg, params } = d, x0 = (seedVals || d.seed).map(Math.log), alt = seedVals ? null : scaledStart(d), lim = d.lumped && limited(cfg.parts);
+    const idx = params.map((p, i) => i).filter(i => (d.lumped || params[i].kind === 'R' || d.circuit !== 'ratrace') && !(opts.lockL && params[i].kind === 'L'));
     const lo = [], hi = [];
     idx.forEach(i => {
       const p = params[i], s = d.seed[i];
       if (p.kind === 'R') { lo.push(Math.log(0.5 * cfg.z0)); hi.push(Math.log(30 * cfg.z0)); }
       else if (p.kind === 'Z') { lo.push(Math.log(Math.max(20, s / 1.6))); hi.push(Math.log(Math.min(160, s * 1.6))); }
-      else { lo.push(Math.log(s / 4)); hi.push(Math.log(s * 3)); }
+      else { lo.push(Math.log(s / (p.lo || 4))); hi.push(Math.log(s * 3)); }
     });
-    const nf = d.n > 9 ? 13 : 17, fs = linspace(cfg.f1, cfg.f2, nf), full = d.seed.slice();
-    const unpack = x => { idx.forEach((i, j) => { full[i] = Math.exp(x[j]); }); return full; };
+    const nf = d.n > 9 ? 13 : 17, fs = linspace(cfg.f1, cfg.f2, nf), full = (opts.lockL ? seedVals : d.seed).slice();
+    if (opts.lockL) idx.forEach((i, j) => { lo[j] = Math.max(lo[j], x0[i] - 0.7); hi[j] = Math.min(hi[j], x0[i] + 0.7); });
+    // with a limited choice of inductors the search only ever looks at values that can really be made
+    const unpack = x => { idx.forEach((i, j) => { const v = Math.exp(x[j]); full[i] = lim && params[i].kind === 'L' ? lMake(v, cfg.parts).v : v; }); return full; };
+    const lossy = d.optReal = lim;   // known parts come with known losses, so tune with them
     const cost = x => {
-      const net = d.build(unpack(x)); let w = -1e9;
+      const net = d.build(unpack(x), { real: lossy }); let w = -1e9; const extra = chainCost(d, full);
       for (const f of fs) w = Math.max(w, violation(d.circuit, figures(d.circuit, simulate(net, f), spec.split || 0), spec));
-      return w;
+      return w + extra;
     };
-    const de = makeDE(cost, lo, hi, idx.map(i => x0[i]), { pop: Math.min(60, Math.max(28, 7 * idx.length)), seed: 5 });
-    const gens = 120 + 40 * idx.length;
-    return { de, gens, values: () => unpack(de.best).slice(), dims: idx.length };
+    const wq = d.circuit === 'wideq';          // many values that trade against each other: search wider and longer
+    const de = makeDE(cost, lo, hi, idx.map(i => x0[i]), { pop: wq ? 110 : Math.min(60, Math.max(28, 7 * idx.length)), seed: 5, also: alt ? [idx.map(i => Math.log(alt[i]))] : null });
+    const gens = opts.lockL ? 220 : 120 + 40 * idx.length;
+    return { de, gens, values: () => unpack(de.best).slice(), dims: idx.length, patience: wq ? 80 : 50 };
   }
 
 
@@ -978,23 +1112,70 @@ const RF = (() => {
     const cfg = d.cfg, parts = cfg.parts || {}, fs = linspace(cfg.f1, cfg.f2, 17);
     let cur = d.round(vals);
     const phys = d.lumped ? null : d.physical(cur);
-    const cost = v => { const net = d.build(v, { real: true, phys }); let w = -1e9; for (const f of fs) w = Math.max(w, violation(d.circuit, figures(d.circuit, simulate(net, f), spec.split || 0), spec)); return w; };
+    const cost = v => { const net = d.build(v, { real: true, phys }); let w = -1e9; for (const f of fs) w = Math.max(w, violation(d.circuit, figures(d.circuit, simulate(net, f), spec.split || 0), spec)); return w + chainCost(d, v); };
     let best = cost(cur), changed = 0;
-    for (let pass = 0; pass < 4; pass++) {
+    for (let pass = 0; pass < (d.circuit === 'wideq' ? 8 : 4); pass++) {
       let improved = false;
       d.params.forEach((p, i) => {
         if (p.kind === 'Z' || p.kind === 'K') return;
         const series = p.kind === 'R' ? (parts.rSeries || 'E24') : (parts.lcSeries || 'E24');
         const base = cur[i];
         for (const k of [-2, -1, 1, 2]) {
-          const cand = cur.slice(); cand[i] = stepE(base, series, k);
+          const cand = cur.slice(); cand[i] = p.kind === 'L' ? stepL(base, parts, k) : stepE(base, series, k);
           const c = cost(cand);
           if (c < best - 0.02) { best = c; cur = cand; improved = true; changed++; }
         }
       });
+      // the wideband splitter has many values that trade against each other: also try moving two at a time
+      if (!improved && d.circuit === 'wideq') {
+        const step = (i, v, k) => d.params[i].kind === 'L' ? stepL(v, parts, k) : stepE(v, d.params[i].kind === 'R' ? (parts.rSeries || 'E24') : (parts.lcSeries || 'E24'), k);
+        for (let i = 0; i < cur.length; i++) for (let j = i + 1; j < cur.length; j++) for (const [a, b] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+          const cand = cur.slice(); cand[i] = step(i, cur[i], a); cand[j] = step(j, cur[j], b);
+          const c = cost(cand); if (c < best - 0.02) { best = c; cur = cand; improved = true; changed += 2; }
+        }
+      }
       if (!improved) break;
     }
     return { values: cur, changed };
+  }
+
+  /* ---------- centring: move the standard values so that as many random builds as possible pass ----------
+     The best values on paper often sit right at the edge of a limit, so a few percent of part tolerance breaks them.
+     This tries neighbouring standard values, one and two at a time, on the same set of random builds and keeps what
+     raises the share that passes. A generator, so the page can run it in short slices. */
+  function* centring(d, vals, spec, tol, opts = {}) {
+    const parts = d.cfg.parts || {}, runs = opts.runs || 64, fs = linspace(d.cfg.f1, d.cfg.f2, 9), cols = d.params.map((p, i) => i), lim = limited(parts);
+    // 0 = every build passes with room to spare, 1 = none does; smooth, so small improvements count too
+    const fn = linspace(d.cfg.f1, d.cfg.f2, 17), nominal = v => { const net = d.build(v, { real: true }); let w = -1e9; for (const f of fn) w = Math.max(w, violation(d.circuit, figures(d.circuit, simulate(net, f), spec.split || 0), spec)); return w; };
+    const passes = nominal(vals) <= 0.03;      // a design that passes as drawn must still pass as drawn afterwards
+    const score = v => {
+      if (passes && nominal(v) > 0.03) return 9;
+      const rnd = rng(77), jit = k => 1 + (tol[k] || 0) * (2 * rnd() - 1); let s = 0;
+      for (let r = 0; r < runs; r++) {
+        const net = d.build(v, { real: true, jit }); let w = -1e9;
+        for (const f of fs) w = Math.max(w, violation(d.circuit, figures(d.circuit, simulate(net, f), spec.split || 0), spec));
+        s += 1 / (1 + Math.exp(-(w + 0.1) / 0.5));
+      }
+      return s / runs + (lim ? 0.02 * d.params.reduce((a, p, i) => a + (p.kind === 'L' ? p.count * (chainN(v[i], parts) - 1) : 0), 0) : 0);
+    };
+    const step = (i, v, k) => d.params[i].kind === 'L' ? stepL(v, parts, k) : stepE(v, d.params[i].kind === 'R' ? (parts.rSeries || 'E24') : (parts.lcSeries || 'E24'), k);
+    let cur = vals.slice(), best = score(cur), n = 0; const max = opts.max || 1500, first = best;
+    // a design that is known to be tolerant, scaled to this band, is often a better place to start
+    const alt = opts.alt === false ? null : scaledStart(d); let from = 'search';
+    if (alt) { const a = d.round(alt), s = score(a); if (s < best) { best = s; cur = a; from = 'scaled'; } }
+    const attempt = cand => { n++; const s = score(cand); if (s < best - 1e-3) { best = s; cur = cand; return true; } return false; };
+    for (let go = true; go && n < max;) {
+      go = false;
+      for (const i of cols) for (const k of [-1, 1, -2, 2]) { const c = cur.slice(); c[i] = step(i, cur[i], k); if (c[i] !== cur[i] && attempt(c)) go = true; if (n % 4 === 0) yield n / max; if (n >= max) break; }
+      if (go) continue;
+      for (let i = 0; i < cur.length && !go && n < max; i++) for (let j = i + 1; j < cur.length && !go && n < max; j++) for (const [a, b] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+        const c = cur.slice(); c[i] = step(i, cur[i], a); c[j] = step(j, cur[j], b);
+        if (attempt(c)) { go = true; break; }
+        if (n % 4 === 0) yield n / max;
+      }
+    }
+    if (!passes && nominal(cur) > nominal(vals)) cur = vals.slice();
+    return { values: cur, tried: n, gain: first - best, from };
   }
 
   /* ---------- tolerance analysis: random builds within the stated tolerances ---------- */
@@ -1013,7 +1194,7 @@ const RF = (() => {
     return { yield: pass / runs, p95, runs };
   }
 
-  return { clY, clModes, clElement, tandemNet, teeParams, teeY, parseTouchstone, blPrototype, blNetIdeal, stepE, refineRounded, monteCarlo, C0, simulate, dB, ph, wrap, figures, violation, bandSummary, linspace, makeDE, golden, rng,
+  return { clY, clModes, clElement, tandemNet, teeParams, teeY, parseTouchstone, blPrototype, blNetIdeal, stepE, stepL, chainN, lMake, limited, checkedDesign, centring, refineRounded, monteCarlo, C0, simulate, dB, ph, wrap, figures, violation, bandSummary, linspace, makeDE, golden, rng,
     msAnalyze, msSynth, msEeffF, slExact, slAnalyze, slSynth, lineModel, lineEeff, lineAlpha,
     wilkPrototype, wilkNetIdeal, roundE, SERIES, makeDesign, makeOptimiser };
 })();

@@ -79,8 +79,8 @@ b { font-weight: 600; }
 .hint { font-size: 12.5px; color: var(--ink-3); line-height: 1.45; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .row.two > * { flex: 1 1 110px; }
-input[type=number], select { font: 500 14px/1.2 var(--f-mono); color: var(--ink); background: var(--surface); border: 1px solid var(--rule-2); border-radius: 6px; padding: 8px 9px; width: 100%; min-width: 0; }
-input[type=number]:hover, select:hover { border-color: var(--ink-3); }
+input[type=number], #lstock, select { font: 500 14px/1.2 var(--f-mono); color: var(--ink); background: var(--surface); border: 1px solid var(--rule-2); border-radius: 6px; padding: 8px 9px; width: 100%; min-width: 0; }
+input[type=number]:hover, #lstock:hover, select:hover { border-color: var(--ink-3); }
 .unit { display: flex; align-items: center; gap: 6px; }
 .unit span { font: 500 13px var(--f-mono); color: var(--ink-3); white-space: nowrap; }
 .sp-box { display: flex; flex-direction: column; gap: 4px; margin: 7px 0 6px; padding: 8px 10px; background: var(--sunk); border-radius: 6px; }
@@ -90,6 +90,7 @@ input[type=number]:hover, select:hover { border-color: var(--ink-3); }
 .sp-bar { height: 6px; background: var(--rule); border-radius: 3px; overflow: hidden; }
 .sp-bar i { display: block; height: 100%; background: var(--accent); }
 .mini { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--ink-2); }
+.fld > label.mini { font-weight: 400; font-size: 12.5px; }
 
 .seg { display: flex; gap: 6px; }
 .seg label { flex: 1; position: relative; cursor: pointer; }
@@ -135,7 +136,7 @@ h1 { font-size: clamp(22px, 2.6vw, 28px); line-height: 1.2; font-weight: 700; le
 
 .alerts { list-style: none; display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
 .alerts li { display: grid; grid-template-columns: 20px 1fr; gap: 10px; align-items: start; font-size: 14px; padding: 10px 12px; border-radius: 8px; }
-.alerts li.crit { background: var(--bad-soft); } .alerts li.warn { background: var(--warn-soft); }
+.alerts li.crit { background: var(--bad-soft); } .alerts li.warn { background: var(--warn-soft); } .alerts li.good { background: var(--good-soft); }
 .alerts svg { margin-top: 2px; }
 
 /* tabs */
@@ -155,6 +156,7 @@ h1 { font-size: clamp(22px, 2.6vw, 28px); line-height: 1.2; font-weight: 700; le
 
 .scroll { overflow-x: auto; }
 .scroll table { min-width: 520px; }
+@media (max-width: 560px) { .scroll.fit table { min-width: 0; font-size: 13.5px; } .scroll.fit th, .scroll.fit td { padding-right: 8px; } .scroll.fit td.n small { white-space: normal; } .scroll.fit th { white-space: normal; } }   /* the parts list fits a phone without scrolling sideways */
 table { border-collapse: collapse; width: 100%; font-size: 14px; }
 th { font-size: 12.5px; font-weight: 600; color: var(--ink-3); text-align: left; padding: 8px 14px 8px 0; border-bottom: 1px solid var(--rule-2); vertical-align: bottom; white-space: nowrap; }
 td { padding: 9px 14px 9px 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
@@ -265,7 +267,7 @@ html.printing .sheet { gap: 8px; }
 html.printing .panel-body { gap: 12px; margin-bottom: 14px; }
 html.printing .ptitle { font-size: 16px; border-bottom: 2px solid var(--ink); padding-bottom: 3px; margin-top: 6px; }
 html.printing #pane-perf { break-before: page; }
-html.printing .blk, html.printing .tile, html.printing tr, html.printing .yield, html.printing .steps > li { break-inside: avoid; }
+html.printing .ptitle { break-after: avoid; } html.printing .blk, html.printing .tile, html.printing tr, html.printing .yield, html.printing .steps > li { break-inside: avoid; }
 html.printing .scroll { overflow: visible !important; }
 html.printing .schem svg, html.printing .board svg { max-width: 100%; height: auto; }
 html.printing .board svg { max-height: 330px; }
@@ -338,6 +340,8 @@ html.printing * { -webkit-print-color-adjust: exact; print-color-adjust: exact; 
       <option value="">✏️ My own design</option>
       <optgroup label="…or start from a ready-made design">
       <option value="wilkinson-lumped-2-2-1-10-30-M-50-15-a-4p4-0p02-1p6-1p6-0p035-0p15-E24-E24-40-500-5-5-1-0p2-10-0-2-star">10–30 MHz Wilkinson, L-C parts, 2 sections, 2 cells</option>
+      <option value="wideq-lumped-3-1-1-10-30-M-50-15-a-4p4-0p02-1p6-1p6-0p035-0p15-E24-E24-40-500-5-5-1-0p2-10-0-2-star-c-3-1-10-1-x-x-x">10–30 MHz wideband quad, 3 sections, any inductor</option>
+      <option value="wideq-lumped-3-1-1-10-30-M-50-15-a-4p4-0p02-1p6-1p6-0p035-0p15-E12-E24-25-500-5-5-1-0p2-10-0-2-star-c-3-1-10-1-270-4p94-470q680">10–30 MHz wideband quad from 470 and 270 nH inductors (EM checked)</option>
       <option value="branchline-ms-2-1-1-2p3-2p7-G-50-15-a-4p4-0p02-1p6-1p6-0p035-0p15-E24-E24-40-500-5-5-1-0p2-10-0-2-star">2.5 GHz branch-line, 2 sections, FR4 1.6 mm</option>
       <option value="ratrace-ms-1-1-1-650-700-M-50-15-a-4p4-0p02-1p6-1p6-0p035-0p15-E24-E24-40-500-5-5-1-0p2-10-0-2-star">675 MHz rat-race, FR4 1.6 mm</option>
       <option value="wilkinson-ms-1-1-1-2p4-2p5-G-50-15-a-4p4-0p02-1p6-1p6-0p035-0p15-E24-E24-40-500-5-5-1-0p2-10-0-4-tree">2.4 GHz Wi-Fi 4-way splitter (tree), FR4 1.6 mm</option>
@@ -354,6 +358,7 @@ html.printing * { -webkit-print-color-adjust: exact; print-color-adjust: exact; 
       <label><input type="radio" name="circuit" id="c-bl" value="branchline"><span><b>Branch-line hybrid, 90°</b><small>Two equal outputs, 90° apart (quadrature)</small></span></label>
       <label><input type="radio" name="circuit" id="c-rr" value="ratrace"><span><b>Rat-race hybrid, 180°</b><small>Sum and difference ports, outputs 0° or 180° apart</small></span></label>
       <label><input type="radio" name="circuit" id="c-cl" value="coupled"><span><b>Coupled-line coupler, 90°</b><small>Two lines side by side. Any coupling; 3 dB uses sections in tandem. Wide band</small></span></label>
+      <label><input type="radio" name="circuit" id="c-wq" value="wideq"><span><b>Wideband quad, 90°</b><small>Same job as a quad coupler, for bands a branch-line cannot cover, such as 10–30 MHz. L and C parts</small></span></label>
     </div>
   </fieldset>
 
@@ -403,6 +408,14 @@ html.printing * { -webkit-print-color-adjust: exact; print-color-adjust: exact; 
     <div class="hint">How far the split may drift from the coupling you asked for, anywhere in the band. A wide band needs more room: tandem sections over an octave or more usually manage ±0.5 to ±1 dB.</div>
   </div>
 
+  <div class="fld" id="row-wideq" hidden>
+    <div class="row two">
+      <label class="mini">Allowed phase error (°)<input type="number" id="phT" value="10" min="1" max="30" step="1"></label>
+      <label class="mini">Allowed imbalance (dB)<input type="number" id="imbW" value="1" min="0.1" max="6" step="0.1"></label>
+    </div>
+    <div class="hint">How far the two outputs may drift from exactly 90° apart and equal, anywhere in the band. A 3:1 band needs about 8 to 10°.</div>
+  </div>
+
   <div class="fld" id="row-split">
     <label for="split">Power split</label>
     <div class="unit" style="max-width:150px"><input type="number" id="split" value="0" min="-10" max="10" step="0.5"><span>dB</span></div>
@@ -428,6 +441,15 @@ html.printing * { -webkit-print-color-adjust: exact; print-color-adjust: exact; 
       </div>
     </fieldset>
     <label class="check"><input type="checkbox" id="opt" checked><span>Optimise the values for my band when the textbook formulas miss the target</span></label>
+    <div class="fld">
+      <span class="lab">My inductors <span class="hint">(optional)</span></span>
+      <label class="mini">Values I have (nH)<input type="text" id="lstock" value="" inputmode="text" autocomplete="off" placeholder="any value, or a list: 270, 470, 680"></label>
+      <div class="row two">
+        <label class="mini">Kit with every value up to (nH)<input type="number" id="lmax" value="" min="0" step="any" placeholder="no kit"></label>
+        <label class="mini">Resistance of its biggest one (Ω)<input type="number" id="lres" value="" min="0" step="any" placeholder="use Q"></label>
+      </div>
+      <p class="hint">Leave these empty to see the ideal values to buy. Fill them in and the design uses only what you have, in series where needed.</p>
+    </div>
   </div>
 
   <div id="grp-board" class="fld" style="gap:12px" hidden>
